@@ -105,6 +105,27 @@ EVENT_PAGE = dict(schema_version=source.SCHEMA, pass_id=PASS, total="2", btc_hei
                          dict(event_id="42", block_height=964120, event_type="mint", state="active")])
 
 
+ACCOUNTS = "/api/v2/addresses/"
+CALLS = "/api/v2/internal-transactions"
+ADDRESS_CALLS = ACCOUNTS + ADDRESS + "/internal-transactions"
+TX_CALLS = "/api/v2/transactions/" + TX + "/internal-transactions"
+RANKED = [
+    dict(ACCOUNT, transactions_count="9007199254740993", is_contract=False),
+    dict(hash="0x" + "d"*40, coin_balance="1000000000000000001", transactions_count="4", is_contract=True),
+    dict(hash="0x" + "E"*40, coin_balance="1000000000000000001", transactions_count="0", is_contract=False),
+]
+RANK_CURSOR = dict(hash=RANKED[-1]["hash"].lower(), fetched_coin_balance=RANKED[-1]["coin_balance"],
+                   transactions_count=0, items_count=3)
+CALL = {"transaction_hash": TX, "transaction_index": 0, "block_number": 154516, "block_index": 1, "index": 1,
+        "type": "call", "success": True, "from": {"hash": ADDRESS, "metadata": "never-forward"},
+        "to": {"hash": RANKED[1]["hash"]}, "gas_limit": "70000", "timestamp": TIME,
+        "value": "1000000000000000001", "error": None}
+TRACE = [dict(CALL, index=3, block_index=3, type="delegatecall", success=False, error="never-forward", value="0"),
+         dict(CALL, index=2, block_index=2, type="create2", to=None, created_contract=dict(hash=RANKED[2]["hash"])),
+         CALL]
+CALL_CURSOR = dict(block_number=154516, transaction_index=0, index=2, items_count=2)
+
+
 def records():
     return {
         BTC_API + "967957": BTC_PAGE,
@@ -112,6 +133,15 @@ def records():
         BTC_API + BTC_HASH + "?cursor=" + BTC_PAGE["next_cursor"]: {
             **{k: v for k, v in BTC_PAGE.items() if k != "next_cursor"}, "items": ANCHOR_ROWS[25:]},
         EVENTS: EVENT_PAGE,
+        ACCOUNTS: dict(items=RANKED, next_page_params=RANK_CURSOR, total_supply="never-forward", exchange_rate=222),
+        ACCOUNTS + "?" + urlencode(RANK_CURSOR): dict(items=[
+            dict(hash="0x"+"1"*40, coin_balance="1", transactions_count="", is_contract=None)]),
+        CALLS: dict(items=TRACE[:2], next_page_params=CALL_CURSOR),
+        CALLS + "?" + urlencode(CALL_CURSOR): dict(items=[CALL]),
+        ADDRESS_CALLS: dict(items=TRACE[:2], next_page_params=CALL_CURSOR),
+        ADDRESS_CALLS + "?" + urlencode(CALL_CURSOR): dict(items=[CALL]),
+        TX_CALLS: dict(items=TRACE[:0:-1], next_page_params=CALL_CURSOR),
+        TX_CALLS + "?" + urlencode(CALL_CURSOR): dict(items=[TRACE[0]]),
         "/api/usdb/v1/overview": HEAD,
         "/api/v2/blocks?type=block": {"items": [BLOCK], "next_page_params": BLOCK_CURSOR},
         "/api/v2/blocks?type=block&" + urlencode(BLOCK_CURSOR): {

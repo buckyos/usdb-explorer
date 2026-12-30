@@ -1,0 +1,23 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-account-ranking",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 网站和 App 可按 USDB 索引余额查看账户排行",
+  "details": [
+    "区块链菜单增加账户排行，展示地址、合约标识、余额和可用的交易数。可从榜单直接打开地址详情。",
+    "连续翻页记录浏览顺序，单独打开续页只显示页内序号。余额随索引更新，出现顺序或分页冲突时可从第一页重查。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

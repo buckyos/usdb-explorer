@@ -104,6 +104,26 @@ class LiveExplorer(unittest.TestCase):
         self.assertEqual(profile["external_state"]["snapshot_id"], selected["snapshot_id"])
         print("cross-check", self.block["height"], selected["btc_height"], self.tx["fee"]["value"])
 
+    def test_chain_lists(self):
+        address = self.tx["from"]["hash"]
+        for operation, subject in (("accounts", ""), ("internal-transactions", ""),
+                                    ("address-internal-transactions", "?address=" + address),
+                                    ("transaction-internal-transactions", "?hash=" + self.tx["hash"])):
+            route = source.PREFIX + operation + subject
+            cursor = ""
+            for number in range(1, 4):
+                _, value, path = source.request_path(route + cursor)
+                page = source.blockchain_list(operation, value, path, self.live.read(path))
+                print("list", operation, "page", number, "rows", len(page["items"]))
+                if operation == "transaction-internal-transactions":
+                    for row in page["items"]:
+                        self.assertEqual(row["block_number"], self.tx["block_number"])
+                        if row.get("transaction_index") is not None and self.tx.get("position") is not None:
+                            self.assertEqual(row["transaction_index"], self.tx["position"])
+                if not page["next_page_params"]:
+                    break
+                cursor = ("&" if subject else "?") + urlencode(page["next_page_params"])
+
     def start_browser(self):
         from playwright.sync_api import sync_playwright
         driver = self.enterContext(sync_playwright())
@@ -213,6 +233,10 @@ class LiveExplorer(unittest.TestCase):
         self.visit("narrow", root + "anchor/1", "出块时的矿工证")
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
         self.capture("live-narrow")
+        for route in ("accounts", "internal-transactions", "address/" + self.tx["from"]["hash"] + "/internal-transactions",
+                      "transaction/" + self.tx["hash"] + "/internal-transactions"):
+            self.visit("chain list", root + route, "余额排名" if route == "accounts" else "调用记录")
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
     @unittest.skipUnless(CHROME, "requires a local Chromium executable")
     def test_legacy(self):

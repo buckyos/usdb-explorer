@@ -1,0 +1,23 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-internal-call-lists",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 支持按全链、地址或父交易浏览内部交易",
+  "details": [
+    "从区块链菜单、地址详情和已打包交易详情查看调用记录，按父交易哈希及调用序号区分多次调用。",
+    "展示调用值、结果、合约创建与可用的 Gas 上限。调用值不能直接计入转账合计。追踪尚未完成时可能返回空列表，记录与父交易不一致时不显示该页。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

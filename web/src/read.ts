@@ -84,13 +84,19 @@ function session(raw: unknown) {
   return {source: text(data.source, /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/), expires: Number(data.expires_at) * 1000}
 }
 
-type Listing = "blocks" | "transactions" | "block-transactions" | "address-transactions"
+type CallListing = "internal-transactions" | "address-internal-transactions" | "transaction-internal-transactions"
+type Listing = "blocks" | "transactions" | "block-transactions" | "address-transactions" | "accounts" | CallListing
 type Selection = {height: string, state: string}
 export const passId = (value: string) =>
   /^[0-9a-f]{64}i(0|[1-9]\d{0,9})$/.test(value) && BigInt(value.slice(65)) < 2n ** 32n
 const digest = /^[0-9a-f]{64}$/
 export const bitcoinRef = (ref: string) => digest.test(ref) || (height(ref) && BigInt(ref) < 2n ** 32n)
+const callFields = ["block_number", "transaction_index", "index", "items_count"]
 const cursorFields: Record<Listing, string[]> = {
+  accounts: ["hash", "fetched_coin_balance", "transactions_count", "items_count"],
+  "internal-transactions": callFields,
+  "address-internal-transactions": callFields,
+  "transaction-internal-transactions": callFields,
   blocks: ["block_number", "items_count"],
   transactions: ["block_number", "index", "items_count"],
   "block-transactions": ["block_number", "index", "items_count"],
@@ -98,24 +104,32 @@ const cursorFields: Record<Listing, string[]> = {
 }
 
 function cursor(kind: Listing, input: unknown) {
-  const fields = object(input), keys = cursorFields[kind]
+  const fields = object(input)
+  const keys = kind === "accounts" && !Object.hasOwn(fields, "transactions_count") ?
+    ["hash", "fetched_coin_balance", "items_count"] : cursorFields[kind]
   check(Object.keys(fields).length === keys.length)
   const query = new URLSearchParams()
   for (const key of keys) {
     check(Object.hasOwn(fields, key))
     const value = fields[key]
-    if (key === "hash") query.set(key, text(value, hash))
+    if (key === "hash") query.set(key, text(value, kind === "accounts" ? address : hash))
+    else if (key === "transactions_count" && (value === null || value === "")) query.set(key, "")
     else if (key === "inserted_at") query.set(key, timestamp(text(value, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/)))
     else if (kind === "address-transactions" && ["index", "block_number"].includes(key) &&
       (value === null || value === "")) query.set(key, "")
-    else query.set(key, decimal(value, ["value", "fee"].includes(key) ? 256 : 64))
+    else query.set(key, decimal(value, ["value", "fee", "fetched_coin_balance"].includes(key) ? 256 : 64))
   }
   check(query.get("items_count") !== "0")
+  if (kind === "accounts" || kind === "address-internal-transactions") check(BigInt(query.get("items_count")!) <= 50n)
   return query.toString()
 }
 
 function read(operation: Operation, signal: AbortSignal, id = "", page = "", pinned?: Selection) {
   const paths = {
+    accounts: "/api/v2/addresses/",
+    "internal-transactions": "/api/v2/internal-transactions",
+    "transaction-internal-transactions": "/api/v2/transactions/" + id + "/internal-transactions",
+    "address-internal-transactions": "/api/v2/addresses/" + id + "/internal-transactions",
     overview: "/api/usdb/v1/overview", blocks: "/api/v2/blocks",
     transactions: "/api/v2/transactions", block: "/api/v2/blocks/" + id,
     transaction: "/api/v2/transactions/" + id, address: "/api/v2/addresses/" + id,
@@ -127,10 +141,10 @@ function read(operation: Operation, signal: AbortSignal, id = "", page = "", pin
   if (["block", "block-transactions", "economics"].includes(operation)) {
     check(hash.test(id) || (operation === "block" && height(id)), "INVALID_QUERY")
     if (app) params.set("ref", id)
-  } else if (operation === "transaction") {
+  } else if (operation === "transaction" || operation === "transaction-internal-transactions") {
     check(hash.test(id), "INVALID_QUERY")
     if (app) params.set("hash", id)
-  } else if (operation === "address" || operation === "address-transactions") {
+  } else if (operation === "address" || operation === "address-transactions" || operation === "address-internal-transactions") {
     check(address.test(id), "INVALID_QUERY")
     if (app) params.set("address", id)
   } else if (operation === "pass") {
@@ -146,7 +160,11 @@ function read(operation: Operation, signal: AbortSignal, id = "", page = "", pin
   if (page) {
     check(page.length <= 600 && Object.hasOwn(cursorFields, operation), "INVALID_QUERY")
     const input = new URLSearchParams(page)
-    check(cursor(operation as Listing, Object.fromEntries(input)) === page, "INVALID_QUERY")
+    try {
+      check(cursor(operation as Listing, Object.fromEntries(input)) === page, "INVALID_QUERY")
+    } catch {
+      throw new ReadError("INVALID_QUERY")
+    }
     input.forEach((value, key) => params.set(key, value))
   }
   const path = app ? `/client/v1/${identity.bundle_id}/${operation}` : paths[operation]
@@ -419,7 +437,128 @@ function fatal(code: string) {
     "RECHECK_HEAD", "INVALID_QUERY"].includes(code)
 }
 
+function account(row: RecordData) {
+  const contract = row.is_contract
+  check(contract == null || typeof contract === "boolean")
+  return {id: text(row.hash, address), balance: decimal(row.coin_balance, 256), contract,
+    count: row.transactions_count === "" ? null : optional(row.transactions_count)}
+}
+
+function internalCall(row: RecordData) {
+  const success = row.success
+  check(success == null || typeof success === "boolean")
+  check(row.error == null || (typeof row.error === "string" && success !== true))
+  return {tx: text(row.transaction_hash, hash), block: decimal(row.block_number), position: optional(row.transaction_index),
+    index: decimal(row.index), blockIndex: optional(row.block_index), limit: optional(row.gas_limit),
+    type: text(row.type, /^(call|callcode|delegatecall|staticcall|create|create2|selfdestruct|stop|reward|invalid)$/),
+    success: row.error != null ? false : success, from: party(row.from), to: party(row.to),
+    created: party(row.created_contract), amount: decimal(row.value, 256), time: timestamp(row.timestamp)}
+}
+export type RankedAccount = ReturnType<typeof account>
+export type InternalCall = ReturnType<typeof internalCall>
+
+function accountPage(items: RecordData[], start: URLSearchParams, end: URLSearchParams | null) {
+  const rows = items.map(account)
+  // v9 address routes may reset items_count to the page size. Only a continuous visit has a rank offset.
+  const stored = history.state?.rankOffset
+  const offset = !start.size ? "0" : typeof stored === "string" && height(stored) ? stored : null
+  const seen = new Set<string>()
+  let previous: {id: string, balance: string} | null = null
+  if (start.size) {
+    previous = {id: start.get("hash")!.toLowerCase(), balance: start.get("fetched_coin_balance")!}
+    seen.add(previous.id)
+  }
+  for (const row of rows) {
+    const id = row.id.toLowerCase()
+    check(!seen.has(id) && (!previous || BigInt(row.balance) < BigInt(previous.balance) ||
+      (row.balance === previous.balance && id > previous.id)))
+    seen.add(id)
+    previous = {id, balance: row.balance}
+  }
+  if (end) {
+    const last = rows.at(-1)!
+    check(end.get("hash")?.toLowerCase() === last.id.toLowerCase() &&
+      end.get("fetched_coin_balance") === last.balance &&
+      (!end.has("transactions_count") || end.get("transactions_count") === (last.count ?? "")))
+  }
+  return {rows, offset}
+}
+
+function callProgress(previous: bigint[], current: bigint[], ascending: boolean) {
+  const [b, t, i] = current, [pb, pt, pi] = previous
+  check(ascending ? b === pb && t === pt && i > pi :
+    b < pb || (b === pb && (t < pt || (t === pt && i < pi))))
+}
+
+const callPosition = (params: URLSearchParams) => callFields.slice(0, 3).map(key => BigInt(params.get(key)!))
+
+function callPage(items: RecordData[], subject: Detail | undefined, start: URLSearchParams, end: URLSearchParams | null) {
+  const rows = items.map(internalCall)
+  const seen = new Set<string>(), parents = new Map<string, string>(), locations = new Map<string, string>()
+  const indices = new Map<string, bigint>()
+  if (subject?.kind === "tx") {
+    for (const params of [start, end]) {
+      if (params?.size) check(params.get("block_number") === subject.block &&
+        (subject.position === null || params.get("transaction_index") === subject.position), "CALL_MISMATCH")
+    }
+  }
+  let previous = start.size ? callPosition(start) : null
+  let block = previous?.[0]
+  for (const row of rows) {
+    if (subject?.kind === "tx") {
+      check(row.tx === subject.id && row.block === subject.block &&
+        (row.position === null || subject.position === null || row.position === subject.position), "CALL_MISMATCH")
+    } else if (subject?.kind === "address") {
+      check([row.from, row.to, row.created].some(id => id?.toLowerCase() === subject.id.toLowerCase()))
+    }
+    const key = row.tx + "/" + row.index, pos = row.block + "/" + row.position
+    check(!seen.has(key) && (!parents.has(row.tx) || parents.get(row.tx) === pos))
+    seen.add(key)
+    parents.set(row.tx, pos)
+    const prior = indices.get(row.tx)
+    if (subject?.kind !== "tx") {
+      check((block === undefined || BigInt(row.block) <= block) && (prior === undefined || BigInt(row.index) < prior))
+      indices.set(row.tx, BigInt(row.index))
+      block = BigInt(row.block)
+    }
+    if (row.position !== null) {
+      check(!locations.has(pos) || locations.get(pos) === row.tx)
+      locations.set(pos, row.tx)
+      const current = [row.block, row.position, row.index].map(BigInt)
+      if (previous) callProgress(previous, current, subject?.kind === "tx")
+      previous = current
+    } else if (subject?.kind === "tx") {
+      check(!previous || (BigInt(row.block) === previous[0] && BigInt(row.index) > previous[2]))
+      previous = [BigInt(row.block), 0n, BigInt(row.index)]
+    }
+  }
+  if (end) {
+    const last = rows.at(-1)!
+    check(end.get("block_number") === last.block && end.get("index") === last.index &&
+      (last.position === null || end.get("transaction_index") === last.position))
+  }
+  return rows
+}
+
+async function blockchainList(kind: "accounts" | CallListing, signal: AbortSignal, page: string, subject?: Detail): Promise<Page> {
+  const data = await read(kind, signal, subject?.id, page)
+  check(Array.isArray(data.items) && data.items.length <= 100)
+  const items = data.items.map(object)
+  const next = data.next_page_params == null ? undefined : cursor(kind, data.next_page_params)
+  const start = new URLSearchParams(page), end = next ? new URLSearchParams(next) : null
+  if (end) {
+    const count = BigInt(end.get("items_count")!), size = BigInt(items.length)
+    const byAddress = kind === "accounts" || kind === "address-internal-transactions"
+    check(items.length && next !== page &&
+      (count === BigInt(start.get("items_count") ?? 0) + size || (byAddress && count === size)))
+  }
+  if (kind === "accounts") return {accounts: accountPage(items, start, end), next}
+  if (start.size && end) callProgress(callPosition(start), callPosition(end), subject?.kind === "tx")
+  return {calls: callPage(items, subject, start, end), callSubject: subject, next}
+}
+
 export type Page = {
+  accounts?: ReturnType<typeof accountPage>, calls?: InternalCall[], callSubject?: Detail,
   bitcoin?: BitcoinPage, events?: Events,
   blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean, next?: string, issue?: string,
   candidates?: Candidates, pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
@@ -471,6 +610,16 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
   }
   check(view.indexed != null, "INDEX_UNAVAILABLE")
   if (path === "blocks" || path === "transactions") return list(path, view, signal, page)
+  if (path === "accounts" || path === "internal-transactions") return blockchainList(path, signal, page)
+  if ((kind === "transaction" || kind === "address") && id && extra.length === 1 && extra[0] === "internal-transactions") {
+    const subject = await detail(kind, id, view, signal)
+    if (subject.kind === "tx" && subject.block === null) {
+      check(!page, "INVALID_QUERY")
+      return {calls: [], callSubject: subject}
+    }
+    return blockchainList(kind === "address" ? "address-internal-transactions" : "transaction-internal-transactions",
+      signal, page, subject)
+  }
   check(id && !extra.length && (!page || kind === "address" || kind === "block"), "INVALID_QUERY")
   if (kind === "search" && hash.test(id)) {
     const results = await Promise.allSettled([detail("block", id, view, signal), detail("transaction", id, view, signal)])

@@ -69,13 +69,17 @@ def origin(value):
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PASS = re.compile(r"[0-9a-f]{64}i(0|[1-9][0-9]{0,9})")
 BTC_CURSOR = re.compile(r"0x[0-9a-f]{64}\.[1-9][0-9]{0,18}")
-LISTS = {"blocks", "transactions", "block-transactions", "address-transactions"}
+INTERNAL_LISTS = ("internal-transactions", "address-internal-transactions", "transaction-internal-transactions")
+CALL_TYPES = ("call", "callcode", "delegatecall", "staticcall", "create", "create2", "selfdestruct", "stop", "reward", "invalid")
 CURSOR_KEYS = {
+    **dict.fromkeys(INTERNAL_LISTS, ("block_number", "transaction_index", "index", "items_count")),
+    "accounts": ("hash", "fetched_coin_balance", "transactions_count", "items_count"),
     "blocks": ("block_number", "items_count"),
     "transactions": ("block_number", "index", "items_count"),
     "block-transactions": ("block_number", "index", "items_count"),
     "address-transactions": ("block_number", "index", "items_count", "hash", "inserted_at", "value", "fee"),
 }
+LISTS = CURSOR_KEYS.keys()
 
 
 def valid_pass(value):
@@ -85,12 +89,17 @@ def valid_pass(value):
 def cursor(operation, params):
     """Only rebuild known Blockscout v9 pagination keys. Never replay URLs or filters."""
     keys = CURSOR_KEYS[operation]
-    require(type(params) is dict and set(params) == set(keys))
+    require(type(params) is dict)
+    if operation == "accounts" and "transactions_count" not in params:
+        keys = ("hash", "fetched_coin_balance", "items_count")
+    require(set(params) == set(keys))
     result = {}
     for key in keys:
         value = params[key]
         if key == "hash":
-            result[key] = identifier(value)
+            result[key] = identifier(value, ADDRESS if operation == "accounts" else HASH)
+        elif key == "transactions_count" and value in (None, ""):
+            result[key] = ""
         elif key == "inserted_at":
             require(isinstance(value, str) and re.fullmatch(
                 r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", value))
@@ -98,8 +107,10 @@ def cursor(operation, params):
         elif key in ("block_number", "index") and operation == "address-transactions" and value in (None, ""):
             result[key] = ""
         else:
-            result[key] = decimal(value, 256 if key in ("value", "fee") else 64)
+            result[key] = decimal(value, 256 if key in ("value", "fee", "fetched_coin_balance") else 64)
     require(int(result["items_count"]) > 0)
+    if operation in ("accounts", "address-internal-transactions"):
+        require(int(result["items_count"]) <= 50)
     return result
 
 
@@ -149,7 +160,11 @@ def request_path(target):
             return operation, value, f"/api/usdb/v1/blocks/{value}/economics"
         value = ""
         fixed = {}
-        if operation == "blocks":
+        if operation == "accounts":
+            path = "addresses/"
+        elif operation == "internal-transactions":
+            path = "internal-transactions"
+        elif operation == "blocks":
             path, fixed = "blocks", {"type": "block"}
         elif operation == "transactions":
             path, fixed = "transactions", {"filter": "validated"}
@@ -158,16 +173,18 @@ def request_path(target):
             require(HASH.fullmatch(value) or
                     (operation == "block" and HEIGHT.fullmatch(value) and int(value) < 2**64))
             path = "blocks/" + value
-        elif operation in ("address", "address-transactions"):
+        elif operation in ("address", "address-transactions", "address-internal-transactions"):
             value = params.pop("address", "")
             require(ADDRESS.fullmatch(value))
             path = "addresses/" + value
-        elif operation == "transaction":
+        elif operation in ("transaction", "transaction-internal-transactions"):
             value = identifier(params.pop("hash", ""))
             path = "transactions/" + value
         else:
             raise Fault()
-        if operation.endswith("-transactions"):
+        if operation in ("address-internal-transactions", "transaction-internal-transactions"):
+            path += "/internal-transactions"
+        elif operation in ("block-transactions", "address-transactions"):
             path += "/transactions"
         if params:
             require(operation in LISTS)
@@ -317,6 +334,109 @@ def party(value):
         return None
     require(type(value) is dict)
     return {"hash": identifier(value.get("hash"), ADDRESS)}
+
+
+def account(row):
+    require(type(row) is dict)
+    contract = row.get("is_contract")
+    require(contract is None or type(contract) is bool)
+    count = row.get("transactions_count")
+    return dict(hash=identifier(row.get("hash"), ADDRESS), coin_balance=decimal(row.get("coin_balance"), 256),
+                transactions_count=None if count in (None, "") else decimal(count), is_contract=contract)
+
+
+def internal_call(row):
+    require(type(row) is dict and row.get("type") in CALL_TYPES)
+    success = row.get("success")
+    require(success is None or type(success) is bool)
+    if row.get("error") is not None:
+        require(isinstance(row["error"], str) and success is not True)
+        success = False
+    result = {key: party(row.get(key)) for key in ("from", "to", "created_contract")}
+    for key in ("transaction_index", "block_index", "gas_limit"):
+        if row.get(key) is not None:
+            result[key] = decimal(row[key])
+    return dict(result, transaction_hash=identifier(row.get("transaction_hash")), type=row["type"], success=success,
+                timestamp=timestamp(row.get("timestamp")), block_number=decimal(row.get("block_number")),
+                index=decimal(row.get("index")), value=decimal(row.get("value"), 256))
+
+
+def blockchain_list(operation, value, path, data):
+    """Validate page order, subject binding and continuation before exposing any rows."""
+    items = data.get("items")
+    require(type(items) is list and len(items) <= 100)
+    params = dict(parse_qsl(urlsplit(path).query, keep_blank_values=True))
+    raw = data.get("next_page_params")
+    following = None if raw is None else cursor(operation, raw)
+    offset = int(params.get("items_count", 0))
+    if following is not None:
+        # The address controller casts items_count and may reset it to the current page size.
+        counts = {offset + len(items)}
+        if operation in ("accounts", "address-internal-transactions"):
+            counts.add(len(items))
+        require(items and int(following["items_count"]) in counts)
+    if operation == "accounts":
+        rows = [account(item) for item in items]
+        previous = (-int(params["fetched_coin_balance"]), params["hash"].lower()) if params else None
+        seen = {previous[1]} if previous else set()
+        for row in rows:
+            key = (-int(row["coin_balance"]), row["hash"].lower())
+            require(key[1] not in seen and (previous is None or key > previous))
+            seen.add(key[1])
+            previous = key
+        if following:
+            last = rows[-1]
+            require(following["hash"].lower() == last["hash"].lower() and
+                    following["fetched_coin_balance"] == last["coin_balance"] and
+                    ("transactions_count" not in following or
+                     following["transactions_count"] == (last["transactions_count"] or "")))
+    else:
+        rows = [internal_call(item) for item in items]
+        ascending = operation == "transaction-internal-transactions"
+        def position(fields):
+            return tuple(int(fields[key]) for key in ("block_number", "transaction_index", "index"))
+
+        def progresses(left, right):
+            return (left[:2] == right[:2] and left[2] < right[2]) if ascending else left > right
+
+        previous = position(params) if params else None
+        if following and previous:
+            require(progresses(previous, position(following)))
+        block = previous[0] if previous else None
+        indices = {}
+        seen = set()
+        parents = {}
+        locations = {}
+        for row in rows:
+            tx = row["transaction_hash"]
+            if ascending:
+                require(tx == value)
+            elif operation == "address-internal-transactions":
+                require(any(row[k] and row[k]["hash"].lower() == value.lower() for k in ("from", "to", "created_contract")))
+            identity = (tx, row["index"])
+            require(identity not in seen)
+            seen.add(identity)
+            pos = (row["block_number"], row.get("transaction_index"))
+            require(parents.setdefault(tx, pos) == pos)
+            if not ascending:
+                require((block is None or int(pos[0]) <= block) and (tx not in indices or int(row["index"]) < indices[tx]))
+                indices[tx] = int(row["index"])
+                block = int(pos[0])
+            if pos[1] is not None:
+                require(locations.setdefault(pos, tx) == tx)
+                key = position(row)
+                if previous is not None:
+                    require(progresses(previous, key))
+                previous = key
+            elif previous is not None:
+                require(not ascending or (int(pos[0]) == previous[0] and int(row["index"]) > previous[2]))
+            if ascending and pos[1] is None:
+                previous = (int(pos[0]), None, int(row["index"]))
+        if following:
+            last = rows[-1]
+            require(following["block_number"] == last["block_number"] and following["index"] == last["index"] and
+                    ("transaction_index" not in last or following["transaction_index"] == last["transaction_index"]))
+    return {"items": rows, "next_page_params": following}
 
 
 def record(kind, row):
@@ -566,6 +686,8 @@ class Source:
             result = candidate_page(data, path, self.policy)
         elif operation == "pass":
             result = pass_detail(data, value, path, self.policy)
+        elif operation == "accounts" or operation in INTERNAL_LISTS:
+            result = blockchain_list(operation, value, path, data)
         elif operation in LISTS:
             items = data.get("items")
             require(type(items) is list and len(items) <= 100)

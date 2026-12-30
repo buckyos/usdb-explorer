@@ -267,3 +267,85 @@ details > .copy-value { display: block; padding: 10px; max-height: 160px; overfl
   .lookup input { font-size: 13px }
   .lookup .watermark { width: 48px; height: 48px; top: 24px }
 }
+
+/* Native balances and indexed calls */
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 2px 0 20px }
+.list-head h1 { display: flex; align-items: center; gap: 12px; font-size: 28px; margin: 5px 0 0 }
+.list-head h1 svg { color: var(--accent); width: 28px; height: 28px }
+.list-search { width: min(48%, 460px) }
+.list-search p { margin-top: 6px }
+.list-subject { overflow-wrap: anywhere }
+.list-subject .copy-value { min-width: 0 }
+.native-list { border-collapse: collapse; table-layout: fixed; width: 100%; text-align: left; overflow-wrap: anywhere }
+.native-list th { font-weight: 500; font-size: 13px; color: var(--muted); background: var(--paper); padding: 10px }
+.native-list th:first-child { border-radius: 9px 0 0 9px }
+.native-list th:last-child { border-radius: 0 9px 9px 0 }
+.native-list td { padding: 16px 10px; vertical-align: top }
+.native-list tr + tr td { border-top: 1px solid #e6ebf4 }
+.native-list tbody tr:hover { background: #f8faff }
+.native-list .compact-id, .accounts small, .field-label { display: none }
+.accounts th:first-child { width: 7% }
+.accounts th:nth-child(2) { width: 41% }
+.accounts th:last-child { width: 19% }
+.accounts :is(th,td):nth-child(n+3) { text-align: right }
+.accounts b { color: var(--muted); font-weight: 550; display: inline-block; padding: 1px 8px }
+.accounts b.leading { color: var(--accent); background: var(--tint); border-radius: 6px }
+.account-name, .call-path { display: flex; align-items: center; gap: 8px }
+.account-name a, .native-list .copy-value > span { min-width: 0 }
+.account-name svg, .call-path svg { width: 16px; color: var(--muted) }
+.calls th:first-child { width: 22% }
+.calls th:nth-child(2) { width: 16% }
+.calls th:nth-child(3) { width: 35% }
+.calls td:last-child { font-weight: 550 }
+.call-index { display: inline-block; margin-left: 7px; color: var(--muted); font-size: 13px }
+.call-path { flex-wrap: wrap; row-gap: 2px }
+.native-list small { margin-top: 5px }
+.native-list .ok { color: var(--good) }
+.native-list details { padding: 0; border: 0; font-weight: 400; font-size: 13px }
+.native-list summary { padding: 5px 0 0 }
+.native-list details .copy-value { display: flex; padding: 5px; margin-top: 6px }
+@media (max-width: 1050px) {
+  .native-list .compact-id { display: inline }
+  .native-list .wide-id { display: none }
+  .accounts th:nth-child(2) { width: 32% }
+  .accounts th:last-child { width: 22% }
+}
+@media (max-width: 920px) {
+  .calls, .calls tbody, .calls td { display: block }
+  .calls thead { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%) }
+  .calls tr { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); padding: 14px 0; gap: 12px }
+  .calls tr + tr { border-top: 1px solid var(--edge) }
+  .calls tr td { padding: 0 }
+  .calls tr + tr td { border-top: 0 }
+  .calls td:nth-child(even) { text-align: right }
+  .calls small { margin-top: 2px }
+  .calls .field-label { display: block; font-weight: 400 }
+}
+@media (max-width: 690px) {
+  .list-head { display: block; margin-bottom: 14px }
+  .list-head h1 { font-size: 23px }
+  .list-search { width: 100%; margin-top: 12px }
+  .accounts, .accounts tbody, .accounts td { display: block }
+  .accounts thead { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%) }
+  .accounts tr { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 8px; padding: 13px 0 }
+  .accounts tr + tr { border-top: 1px solid var(--edge) }
+  .accounts tr td { padding: 0 }
+  .accounts tr + tr td { border-top: 0 }
+  .accounts tr td:first-child { grid-area: 1 / 2; text-align: right }
+  .accounts tr td:nth-child(2) { grid-area: 1 / 1; align-self: center }
+  .accounts tr td:nth-child(3) { text-align: left; font-weight: 550 }
+  .accounts small { display: block; font-weight: 400 }
+  .native-list { font-size: 13px }
+  .native-list small { font-size: 12px }
+}
+@media (max-width: 490px) {
+  .accounts tr td:nth-child(n+3) { grid-column: span 2; text-align: left }
+  .accounts tr td:last-child { display: flex; align-items: baseline; gap: 8px }
+  .accounts small { margin-top: 0 }
+  .calls tr { gap: 14px 6px }
+  .calls td:nth-child(n+3) { grid-column: span 2; text-align: left }
+  .calls td:last-child { display: flex; flex-wrap: wrap; column-gap: 6px; align-items: baseline }
+  .calls details { flex: 1 0 100% }
+  .call-path { gap: 4px }
+  .native-list .copy-value { font-size: 12px }
+}

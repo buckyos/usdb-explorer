@@ -16,7 +16,9 @@ BASE = "/preview/"
 PREFIX = "#/" + NETWORK["bundle_id"] + "/"
 CATALOG = json.loads((ROOT / "explorer/networks/usdb-testnet-v1.json").read_text())
 PUBLIC = re.compile(
-    r"/api/(?:v2/(?:blocks|transactions|addresses)(?:/(?:0x[a-fA-F0-9]{40,64}|[0-9]{1,20})(?:/transactions)?)?"
+    r"/api/(?:v2/(?:addresses/|internal-transactions|addresses/0x[a-fA-F0-9]{40}/internal-transactions"
+    r"|transactions/0x[a-f0-9]{64}/internal-transactions"
+    r"|(?:blocks|transactions|addresses)(?:/(?:0x[a-fA-F0-9]{40,64}|[0-9]{1,20})(?:/transactions)?)?)"
     r"|usdb/v1/(?:overview|blocks/0x[a-f0-9]{64}/economics|passes/[a-f0-9]{64}i[0-9]{1,10}(?:/history)?"
     r"|bitcoin/blocks/(?:[a-f0-9]{64}|[0-9]{1,10})))"
 )

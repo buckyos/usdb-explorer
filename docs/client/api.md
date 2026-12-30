@@ -2,7 +2,7 @@
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-网站和 [BuckyOS 开发版](m2.md)共用十三项读取操作。区块、交易、块内交易、地址活动、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。下表中标为 M3.3 的两项操作尚未开放。
+网站和 [BuckyOS 开发版](m2.md)共用十七项读取操作。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
 
 ## 数据源与网络
 
@@ -22,7 +22,7 @@
 
 ## 操作面
 
-网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 只含 `source`、`network` 和 `expires_at`，保留原 `GET /client/v1/session` 供独立检查。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线，真实响应待 M1.4 验收。
+网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 只含 `source`、`network` 和 `expires_at`，保留原 `GET /client/v1/session` 供独立检查。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线。已有[实机记录](m1-4.md)覆盖部分接口，M3.3 新增的四项待读取真实测试网样本。
 
 | operation | 参数 | 上游路径与约束 | 页面 |
 | --- | --- | --- | --- |
@@ -34,8 +34,10 @@
 | `transaction` * | `hash` | `/api/v2/transactions/{hash}` | 金额、回执状态、费用 |
 | `address` * | `address` | `/api/v2/addresses/{address}` | 余额 |
 | `address-transactions` * | `address`、分页 | `/api/v2/addresses/{address}/transactions` | 地址活动 |
-| M3.3 `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
-| M3.3 `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 内部调用，独立于顶层交易 |
+| `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
+| `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 全链内部调用 |
+| `address-internal-transactions` * | `address`、分页 | `/api/v2/addresses/{address}/internal-transactions` | 指定地址参与的调用 |
+| `transaction-internal-transactions` * | `hash`、分页 | `/api/v2/transactions/{hash}/internal-transactions` | 指定父交易中的调用 |
 | `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
 | `pass` | `id`，可选 `height,state` | `/api/usdb/v1/passes/{id}` | 经济属性、铭文关系 |
 | `economics` | `ref` | `/api/usdb/v1/blocks/{ref}/economics` | 绑定区块的经济报告 |
@@ -67,6 +69,16 @@
 
 BTC 首次定位使用 uint32 高度或无前缀的 64 位小写哈希，续页仅用哈希。游标为完整 USDB 检查点哈希、点号和上一页末行的 USDB 高度。事件页沿用矿工证的高度、系统状态、快照和 BTC 哈希，前两者传入查询，后两者在客户端验证。事件游标为最多五位的十进制页号。每页最多 25 行。禁止混用两种游标。状态冲突后清空该页并从第一页重新核对。
 
+### M3.3 账户排行与内部交易
+
+账户排行页面 `accounts` 读取[账户列表投影](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/views/api/v2/address_view.ex#L90-L96)。按索引余额降序、同额按地址字节升序，忽略大小写比较地址。仅使用 `hash`、`coin_balance`、`transactions_count`、`is_contract`。交易数为空时显示未知，零值保留。列表随索引变化，不展示法币估值、总供应量或持仓占比。
+
+[账户续页](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/chain.ex#L747-L757)中的 `hash` 是地址。[地址控制器](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/controllers/api/v2/address_controller.ex#L985-L1006)允许 `transactions_count` 为空，查询编码为空串。兼容[网关测试样本](../../gateway/explorer_test.go)中没有这个键的格式。地址类端点的 [items_count 范围](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/schemas/api/v2/general.ex#L568-L574)为 1 到 50。验证本页长度或连续累计值，连续浏览的排名偏移量独立保存在当前页的 `history.state` 中。直接打开续页只显示页内序号。
+
+内部交易页面有 `internal-transactions`、`address/{address}/internal-transactions` 和 `transaction/{hash}/internal-transactions` 三种范围。后两者先读取对象，核对地址属于调用方、目标或新合约，或核对父交易的哈希、区块与已知的块内位置。待打包时不请求追踪数据。全链和地址按区块高度、交易序号、调用序号降序，单笔交易按[调用序号升序](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/explorer/lib/explorer/chain/internal_transaction.ex#L628-L642)。
+
+[调用记录](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/views/api/v2/internal_transaction_view.ex#L30-L56)以 `transaction_hash + index` 区分。同一交易可有多条记录。`transaction_index` 为块内交易序号，`block_index` 为块内调用序号，`gas_limit` 为上限。调用值和执行结果分别展示，不作为净转账或手续费统计。单笔交易视图在父交易失败时明确提示回滚。缺少块内交易序号时保留未知，仍核对区块高度、同一交易的调用序号及游标前进方向。Worker 丢弃原始错误文本及附加元数据。[上游全链列表](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/controllers/api/v2/internal_transaction_controller.ex#L29-L65)在索引准备期间可能返回空列表。页面只说明本次查询结果，不能据此断定没有调用。
+
 ### Blockscout 续页
 
 按 [v9.0.2 通用续页实现](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/chain.ex#L804-L824)和[地址交易契约](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/controllers/api/v2/address_controller.ex#L316-L333)分组。首屏不带续页参数，后续页重新构造完整键集，禁止继承服务返回的路径、过滤器或身份参数。
@@ -74,6 +86,8 @@ BTC 首次定位使用 uint32 高度或无前缀的 64 位小写哈希，续页�
 | 操作 | 允许的续页键 |
 | --- | --- |
 | `blocks` | `block_number, items_count` |
+| `accounts` | `hash, fetched_coin_balance, transactions_count, items_count`，也支持不含 `transactions_count` 的旧样本 |
+| `internal-transactions`、`address-internal-transactions`、`transaction-internal-transactions` | `block_number, transaction_index, index, items_count` |
 | `transactions`、`block-transactions` | `block_number, index, items_count` |
 | `address-transactions` | `block_number, index, items_count, hash, inserted_at, value, fee` |
 
@@ -88,7 +102,7 @@ BTC 首次定位使用 uint32 高度或无前缀的 64 位小写哈希，续页�
 3. **判定矿工证**。`indexer.status=ready`、`query_ready` 与 `consensus_ready` 都为真且有 `btc_height` 才可查询。`btc_stable_height` 可空，未知时不得用其他高度替代。`syncing` 或 `unavailable` 只关闭受影响功能。BTC 高度是 uint32，不能与 USDB 高度相减。
 4. **精确值**。USDB 高度、时间、能量、总数和 atoms 以规范十进制字符串进入领域层，检验范围后用整数运算，1 USDB = 10¹⁸ atoms。对 Blockscout 的 JSON 数字在解码之前做无损处理，拒绝已失去精度的数据。缺失、空值、空列表、零余额、合约创建时的空接收方分别呈现。交易执行状态与已打包、已确认分开。
 5. **搜索**。完整地址查地址，十进制高度查区块，铭文 ID 查矿工证。32 字节哈希在预算内同时查交易、区块，按响应标识核对，两个有效结果分别展示。只有两个明确的未找到才报告无匹配。任一超时、索引不足或未支持，说明仍有未覆盖结果。禁止将任意输入作为路径透传。
-6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户排行和内部调用的[路由样本](../../gateway/explorer_test.go)分别含余额、地址与交易位置等不同键。矿工证列表每页最多 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、BTC 哈希、注册表或状态改变时丢弃对应分页。客户端只对 `uip-0006:effective-energy-desc-pass-id-asc:v1` 的活跃标准证显示排名。检查页内唯一性、顺序和本地连续翻页的边界。游标限定可打印的非空 ASCII 字符，按参数编码后总查询长度不超过 5000 字节。
+6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户与调用列表均核对页末记录与续页键，冲突时撤下该页。矿工证列表每页最多 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、BTC 哈希、注册表或状态改变时丢弃对应分页。客户端只对 `uip-0006:effective-energy-desc-pass-id-asc:v1` 的活跃标准证显示排名。检查页内唯一性、顺序和本地连续翻页的边界。游标限定可打印的非空 ASCII 字符，按参数编码后总查询长度不超过 5000 字节。
 7. **区块经济**。使用详情哈希读取，响应的 `economics.schema_version` 为 `usdb-block-economics:v1`，外层无 `updated_at`。核对 `block_hash/block_number`。`verified` 时才显示 `amounts.emission_atoms`、`fees_atoms`、`miner_fees_atoms` 和 `dao_fees_atoms`。矿工证链接携带 `selector.pass_id`、`btc_height` 与 `system_state_id`。`genesis_not_applicable` 显示不适用。`usdb_semantics` 标为 `not_qualified` 的奖励、供应和手续费分配不显示，不重算共识公式，也不由单块推导全网供应。
 8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。首页先取一次概览再并行读取两组列表，共三次客户端数据请求。单个请求超时为 15 秒，上轮完成后约 15 秒刷新。概览或详情暂不可达时按错误分类退避，最长约 120 秒。单个列表失败可保留其他数据并在下轮刷新时重试。停止后台轮询。锚点页与单块经济页依次取概览、区块、经济报告与历史证，最多四次请求，不轮询也不在恢复前台时自动重放。创世块跳过后两步。矿工证索引未就绪时跳过最后一步。
 

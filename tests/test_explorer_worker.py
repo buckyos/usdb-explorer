@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 from common.explorer_client import (
     ADDRESS, BLOCK, HASH, HEAD, HOST, INSTANCE, NETWORK, POLICY, ROOT, TX, ZONE,
+    ACCOUNTS, RANKED, RANK_CURSOR, ADDRESS_CALLS, CALLS, TX_CALLS, TRACE, CALL, CALL_CURSOR,
     ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
     CANDIDATES, PASSES, PINNED, LAST, LAST_PAGE, ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
     cookie, local_tls, running, source,
@@ -123,6 +124,67 @@ class PolicyTest(unittest.TestCase):
                 read(**changes)
         zero = dict(REPORT["amounts"], fees_atoms="0", miner_fees_atoms="0", dao_fees_atoms="0")
         self.assertEqual(read(transactions=[], amounts=zero)["transactions"], [])
+
+    def test_chain_routes_and_continuations(self):
+        for operation, target in (("accounts", ACCOUNTS), ("internal-transactions", CALLS),
+                                  ("address-internal-transactions?address=" + ADDRESS, ADDRESS_CALLS),
+                                  ("transaction-internal-transactions?hash=" + TX, TX_CALLS)):
+            self.assertEqual(source.request_path(PREFIX + operation)[2], target)
+            query = urlencode(RANK_CURSOR if operation == "accounts" else CALL_CURSOR)
+            self.assertEqual(source.request_path(PREFIX + operation + ("&" if "?" in operation else "?") + query)[2],
+                             target + "?" + query)
+        for operation in ("accounts?sort=balance", "accounts?" + urlencode(CALL_CURSOR),
+                          "accounts?" + urlencode(dict(RANK_CURSOR, hash=TX)),
+                          "accounts?" + urlencode(dict(RANK_CURSOR, fetched_coin_balance=str(2**256))),
+                          "internal-transactions?" + urlencode(dict(CALL_CURSOR, index="-1")),
+                          "internal-transactions?" + urlencode(dict(CALL_CURSOR, transaction_hash=TX)),
+                          "internal-transactions?filter=to", "address-internal-transactions?address=" + HASH,
+                          "transaction-internal-transactions?hash=" + ADDRESS, "transaction-internal-transactions",
+                          "address-internal-transactions?address=" + ADDRESS + "&address=" + ADDRESS):
+            with self.subTest(operation=operation), self.assertRaisesRegex(source.Fault, "INVALID_QUERY"):
+                source.request_path(PREFIX + operation)
+        legacy = {k: v for k, v in RANK_CURSOR.items() if k != "transactions_count"}
+        self.assertEqual(source.request_path(PREFIX + "accounts?" + urlencode(legacy))[2], ACCOUNTS + "?" + urlencode(legacy))
+        self.assertEqual(source.cursor("accounts", dict(RANK_CURSOR, transactions_count=None))["transactions_count"], "")
+
+    def test_account_order_and_cursor_binding(self):
+        def rank(items, next_page_params=None, path=ACCOUNTS):
+            return source.blockchain_list("accounts", "", path, dict(items=items, next_page_params=next_page_params))
+        self.assertEqual(rank(RANKED, RANK_CURSOR)["items"][0]["transactions_count"], "9007199254740993")
+        self.assertFalse(rank([])["items"])
+        for items in (RANKED[::-1], RANKED[:1] + RANKED[:1], [RANKED[2], RANKED[1]], [dict(RANKED[0], coin_balance="-1")],
+                      [dict(RANKED[0], transactions_count=False)], [dict(RANKED[0], is_contract=1)]):
+            with self.assertRaises(source.Fault):
+                rank(items)
+        for changes in (dict(hash=ADDRESS), dict(fetched_coin_balance="3"), dict(items_count=5), dict(transactions_count=7)):
+            with self.assertRaises(source.Fault):
+                rank(RANKED, dict(RANK_CURSOR, **changes))
+        with self.assertRaises(source.Fault):
+            rank(RANKED, path=ACCOUNTS + "?" + urlencode(RANK_CURSOR))
+
+    def test_internal_identity_order_and_subject(self):
+        def calls(items, op="internal-transactions", value="", next_page_params=None):
+            return source.blockchain_list(op, value, CALLS, dict(items=items, next_page_params=next_page_params))
+        self.assertEqual([r["index"] for r in calls(TRACE)["items"]], ["3", "2", "1"])
+        unknown = [dict(row, transaction_index=None) for row in TRACE]
+        self.assertEqual(len(calls(unknown)["items"]), 3)
+        with self.assertRaises(source.Fault):
+            calls(unknown[::-1])
+        with self.assertRaises(source.Fault):
+            source.blockchain_list("internal-transactions", "", CALLS + "?" + urlencode(CALL_CURSOR),
+                                   dict(items=[unknown[1]], next_page_params=dict(CALL_CURSOR, items_count=3)))
+        self.assertEqual(len(calls(TRACE[::-1], "transaction-internal-transactions", TX)["items"]), 3)
+        self.assertEqual(len(calls([TRACE[1]], "address-internal-transactions", RANKED[2]["hash"])["items"]), 1)
+        for items in ([CALL, CALL], TRACE[::-1], [dict(CALL, index=-1)], [dict(CALL, transaction_hash=ADDRESS)],
+                      [dict(TRACE[0], transaction_hash=HASH), CALL], [dict(CALL, type="other")], [dict(CALL, success=0)], [dict(CALL, error="failed")],
+                      [dict(CALL, value=str(2**256))], [dict(TRACE[0], transaction_index=1), CALL]):
+            with self.assertRaises(source.Fault):
+                calls(items)
+        for op, value in (("address-internal-transactions", "0x"+"0"*40), ("transaction-internal-transactions", HASH)):
+            with self.assertRaises(source.Fault):
+                calls([CALL], op, value)
+        with self.assertRaises(source.Fault):
+            calls(TRACE[:2], next_page_params=dict(CALL_CURSOR, index=1))
 
     def test_paging_boundaries(self):
         for path in ("blocks?items_count=1", "blocks?block_number=1&items_count=0",
@@ -269,6 +331,22 @@ class IntegrationTest(unittest.TestCase):
             self.assertTrue(set(headers) <= {"Host", "Accept", "Accept-Encoding", "Connection"})
         self.verify.side_effect = [True, False]
         self.assertEqual(self.call("blocks"), (401, {"error": {"code": "LOGIN_REQUIRED", "retryable": False}}))
+
+    def test_chain_lists_and_field_projection(self):
+        for op, cursor, target in (("accounts", RANK_CURSOR, ACCOUNTS), ("internal-transactions", CALL_CURSOR, CALLS),
+                                   ("address-internal-transactions?address=" + ADDRESS, CALL_CURSOR, ADDRESS_CALLS),
+                                   ("transaction-internal-transactions?hash=" + TX, CALL_CURSOR, TX_CALLS)):
+            status, data = self.call(op)
+            self.assertEqual(status, 200)
+            self.assertNotIn("never-forward", json.dumps(data))
+            self.assertNotIn("exchange_rate", data)
+            query = urlencode(data["next_page_params"])
+            self.assertEqual(query, urlencode(cursor))
+            status, last = self.call(op + ("&" if "?" in op else "?") + query)
+            self.assertEqual((status, len(last["items"]), last["next_page_params"]), (200, 1, None))
+            self.assertEqual(self.upstream.seen[-1][0], target + "?" + query)
+        self.upstream.data[CALLS] = dict(items=[CALL, CALL])
+        self.assertEqual(self.call("internal-transactions")[0], 502)
 
     def test_pinned_history_and_activity(self):
         status, report = self.call("economics?ref=" + HASH)
@@ -495,6 +573,8 @@ class IntegrationTest(unittest.TestCase):
         self.app.tokens = 24
         self.review_miner_and_economics(page, requests, mode, folder)
         self.app.tokens = 24
+        self.review_chain_lists(page, requests, mode, folder)
+        self.app.tokens = 24
         if mode == "app":
             page.goto(f"https://desktop.{ZONE}/")
             frame = page.frame_locator("iframe")
@@ -514,6 +594,116 @@ class IntegrationTest(unittest.TestCase):
             self.verify.return_value = True
         page.close()
         self.assertEqual(errors, [])
+
+    def review_chain_lists(self, page, requests, mode, folder):
+        nav = page.locator("nav")
+        text = lambda label: page.get_by_text(label, exact=True)
+        data = self.upstream.data
+        root = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/"
+
+        def inspect(name):
+            for width in (1280, 921, 538, 320):
+                page.set_viewport_size({"width": width, "height": 850})
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                if folder:
+                    page.screenshot(path=str(Path(folder) / f"{mode}-{name}-{width}.png"), full_page=True)
+
+        nav.get_by_role("button", name="区块链").click()
+        nav.get_by_text("账户排行", exact=True).click()
+        text("余额排名").wait_for()
+        self.assertIn("9,007,199,254,740,993", page.locator(".accounts tbody tr").first.inner_text())
+        self.assertIn("9,007,199,254.740993000000000001 USDB", page.locator("table").inner_text())
+        self.assertNotIn("never-forward", page.locator("body").inner_text())
+        self.assertEqual(page.locator(".accounts tbody tr").count(), 3)
+        inspect("accounts")
+        text("下一页").click()
+        page.locator(".accounts td b").get_by_text("4", exact=True).wait_for()
+        self.assertIn("transactions_count=0", requests[-1])
+        page.reload()
+        page.locator(".accounts tbody").get_by_text("未知", exact=False).wait_for()
+        self.assertIn("0.000000000000000001 USDB", page.locator("table").inner_text())
+        page_two = ACCOUNTS + "?" + urlencode(RANK_CURSOR)
+        next_params = dict(hash="0x" + "1"*40, fetched_coin_balance="1", transactions_count="", items_count=1)
+        page_three = ACCOUNTS + "?" + urlencode(next_params)
+        with patch.dict(data, {page_two: dict(data[page_two], next_page_params=next_params),
+                               page_three: dict(items=[dict(hash="0x"+"2"*40, coin_balance="1", transactions_count="0")])}):
+            text("刷新").click()
+            text("下一页").click()
+            page.locator(".accounts td b").get_by_text("5", exact=True).wait_for()
+            page.reload()
+            page.locator(".accounts td b").get_by_text("5", exact=True).wait_for()
+            text("上一页").click()
+            page.locator(".accounts td b").get_by_text("4", exact=True).wait_for()
+        text("上一页").click()
+        self.app.tokens = 24
+        page.locator(".accounts a").first.click()
+        text("地址详情").wait_for()
+        self.assertNotIn("internal-transactions", requests[-1])
+        text("查看地址内部交易").click()
+        text("地址内部交易").wait_for()
+        self.assertEqual(page.locator(".calls tbody tr").count(), 2)
+        text("下一页").click()
+        page.locator(".call-index").get_by_text("#1", exact=True).wait_for()
+        self.assertIn("transaction_index=0&index=2", requests[-1])
+        text("返回地址详情").click()
+        text("地址详情").wait_for()
+        self.app.tokens = 24
+        nav.get_by_role("button", name="区块链").click()
+        nav.get_by_text("内部交易", exact=True).click()
+        text("调用失败").wait_for()
+        self.assertEqual(page.locator(".call-index").all_text_contents(), ["#3", "#2"])
+        self.assertEqual(page.locator(".calls .call-path a").last.get_attribute("href").split("/")[-1], RANKED[2]["hash"])
+        page.locator(".calls summary").first.click()
+        page.locator(".calls details[open]").get_by_text("Gas 上限 70,000").wait_for()
+        inspect("calls")
+        page.locator(".calls td:first-child > a").first.click()
+        text("查看交易内部调用").click()
+        text("交易内部调用").wait_for()
+        self.assertEqual(page.locator(".call-index").all_text_contents(), ["#1", "#2"])
+        text("下一页").click()
+        text("调用失败").wait_for()
+        self.assertEqual(page.locator(".call-index").all_text_contents(), ["#3"])
+        text("全部内部交易").click()
+        page.get_by_label("查询内部交易").fill(ADDRESS)
+        page.get_by_label("查询内部交易").press("Enter")
+        text("地址内部交易").wait_for()
+        page.get_by_label("查询内部交易").fill(TX)
+        page.get_by_label("查询内部交易").press("Enter")
+        text("交易内部调用").wait_for()
+        self.app.tokens = 24
+        with patch.dict(data, {"/api/v2/transactions/" + TX: dict(TRANSFER, status="error"),
+                               TX_CALLS: {"items": [dict(CALL, transaction_index=None)]}}):
+            text("刷新").click()
+            page.get_by_text("父交易执行失败，内部调用产生的状态变更已回滚", exact=False).wait_for()
+            text("调用成功").wait_for()
+        with patch.dict(data, {TX_CALLS: {"items": [dict(CALL, block_number=123)]}}):
+            text("刷新").click()
+            text("内部调用与父交易的区块或位置不一致，请重新查询。").wait_for()
+            self.assertEqual(page.locator("table").count(), 0)
+        with patch.dict(data, {CALLS: {"items": []}}):
+            page.goto(root + "internal-transactions")
+            page.get_by_text("当前索引未返回内部交易", exact=False).wait_for()
+        with patch.dict(data, {CALLS: {"items": [CALL, CALL]}}):
+            text("刷新").click()
+            page.get_by_text("返回内容无法核对", exact=False).wait_for()
+            self.assertNotIn("当前索引未返回内部交易", page.locator("body").inner_text())
+        with patch.dict(data, {ACCOUNTS: {"items": RANKED[::-1]}}):
+            page.goto(root + "accounts")
+            page.get_by_text("返回内容无法核对", exact=False).wait_for()
+        with patch.dict(data, {ACCOUNTS: {"items": []}}):
+            text("刷新").click()
+            text("当前索引未返回更多账户。").wait_for()
+        page.goto(root + "accounts?" + urlencode(RANK_CURSOR))
+        text("页内 1").wait_for()
+        before = len(requests)
+        page.goto(root + "accounts?sort=other")
+        page.locator("main [role=alert]").wait_for()
+        self.assertFalse(any("sort=" in path for path in requests[before:]))
+        with patch.dict(data, {"/api/v2/transactions/" + TX: dict(TRANSFER, block_number=None, status=None, timestamp=None)}):
+            before = len(requests)
+            page.goto(root + "transaction/" + TX + "/internal-transactions")
+            text("交易尚未打包，暂无内部调用。").wait_for()
+            self.assertFalse(any("internal-transactions" in path for path in requests[before:]))
 
     def review_miner_and_economics(self, page, requests, mode, folder):
         def inspect(name):
