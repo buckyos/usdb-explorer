@@ -10,6 +10,12 @@ verifies the archive before extraction, rejects unsafe paths, applies checked
 navigation/metadata patches, and copies `overlay/`. An upstream update must
 review these patches and pass the production build and browser fixtures.
 
+The same pinned Node image builds the independent website from `web/` in a separate
+stage. Only the website output is copied into `public/explorer/`. The generated
+ingress gates this mount behind `ingress.client_preview`. The overview checks
+for the preview response header before linking it. The App build stays separate.
+See the [entry and rollback guide](../docs/client/m4.md).
+
 The default socket provider has no connection URL: public ingress intentionally
 does not expose Phoenix `/socket` channels. This prevents failed WebSocket
 connections and retries without changing HTTP API reads or the USDB overview's

@@ -1,0 +1,28 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-website-preview",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "在经典版旁提供可选的双链 Explorer 网站入口",
+  "details": [
+    "前端镜像同时包含独立构建的网站，默认保留经典版首页。启用预览后从 /usdb 进入 /explorer/，可从已核对的区块、交易、地址和矿工证等页面返回经典版。",
+    "预览限定静态路径，过滤访客凭据与查询串，提供第三方声明。内置代理关闭访问日志并限制预览请求，外置模板在预览、查询和水龙头 API 位置关闭访问日志。",
+    "源码部署纳入锁定的 Web 依赖与测试网目录。发布检查把网站构建输入变化纳入前端重启判断。"
+  ],
+  "operator_actions": [
+    "安装更新后依次执行 usdb-explorer down、prepare --replace、preflight、up 和 check。试用时先在原配置中设置 ingress.client_preview 为 true，撤销时删除该字段并重新准备。",
+    "外置代理需更新 nginx.locations.conf 并校验后重载。启用预览需要 http_sub_module。请核对访问日志与限流策略。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

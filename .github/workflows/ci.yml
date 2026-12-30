@@ -99,6 +99,28 @@ jobs:
           python3 -m venv /tmp/explorer-browser
           /tmp/explorer-browser/bin/pip install playwright==1.59.0
           /tmp/explorer-browser/bin/playwright install --with-deps chromium
+      - name: Build both clients and exercise the private Worker and website
+        env:
+          NODE_IMAGE: ${{ steps.source.outputs.node_image }}
+          EXPLORER_SCRIPT_ARCHIVE: /tmp/explorer-candidate.tar.gz
+          EXPLORER_WORKER_INTEGRATION: "1"
+          EXPLORER_PROTOTYPE_BROWSER: "1"
+          EXPLORER_SCREENSHOTS: /tmp/usdb-explorer-browser/client
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src/web -e HOME=/tmp "$NODE_IMAGE" \
+            sh -ec 'npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm run build:app'
+          python3 -B deploy/buckyos/stage.py --zone alice.example.test --zone-id did:bns:alice --owner alice \
+            --origin https://explorer.example.test --public-base https://public.example.test/explorer/ \
+            --classic --faucet /tmp/explorer-candidate
+          tar -czf "$EXPLORER_SCRIPT_ARCHIVE" -C /tmp/explorer-candidate/dist .
+          runtime=/tmp/explorer-browser/bin/python
+          EXPLORER_CHROMIUM=$("$runtime" -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          export EXPLORER_CHROMIUM
+          "$runtime" -B tests/test_explorer_worker.py
+          "$runtime" -B tests/test_client_prototype.py
+          mkdir /tmp/explorer-nginx
+          (cd /tmp/explorer-nginx && apt-get download nginx && dpkg-deb -x nginx_*.deb .)
+          EXPLORER_NGINX=/tmp/explorer-nginx/usr/sbin/nginx "$runtime" -B tests/test_client_entry.py
       - name: Exercise the production frontend with isolated read-only API fixtures
         run: /tmp/explorer-browser/bin/python tests/test_frontend_browser.py --image usdb-explorer-frontend:ci
       - name: Retain frontend screenshots

@@ -1,0 +1,26 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-client-testnet-links",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "增加测试网钱包核验、官方水龙头跳转与 App 交付检查",
+  "details": [
+    "新版 HTTPS 网站在用户点击后核对钱包元数据、同源 RPC、链 ID 和创世哈希，通过后只请求添加测试网。网站水龙头入口跟随部署开关。",
+    "BuckyOS App 0.9.0 只打开审核过的网站，App 构建不包含钱包调用代码。私有包增加版本与第三方声明检查，可要求交付工具验证作者签名。"
+  ],
+  "operator_actions": [
+    "App 组装时按需使用 --public-base 和 --classic，确认水龙头可用后加 --faucet。签名验收加 --require-signed 并用 Cookbook 检查正式包。未签名示例包仅用于开发验证。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

@@ -167,7 +167,12 @@ def exercise(url, output):
         sockets = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("websocket", lambda socket: sockets.append(socket.url))
+        preview = context.request.get(url + "/explorer/index.html")
+        assert preview.ok and "USDB Explorer" in preview.text()
+        assert "lucide-react" in context.request.get(url + "/explorer/NOTICE.txt").text()
+        page.route(url + "/explorer/", lambda route: route.fulfill(status=200, headers={"X-USDB-Explorer": "preview-v1"}))
         page.goto(url + "/usdb", wait_until="domcontentloaded")
+        expect(page.get_by_role("link", name="Try the dual-chain Explorer")).to_have_attribute("href", "/explorer/")
         expect(page.get_by_role("heading", name="Network overview", exact=True)).to_be_visible()
         expect(page.get_by_text("2 blocks behind the observed chain head", exact=True)).to_be_visible()
         assert not page.evaluate("window.__socketAttempts"), "Realtime is unavailable; WebSocket constructed"

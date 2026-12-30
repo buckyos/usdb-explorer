@@ -155,7 +155,8 @@ class App(BaseHTTPRequestHandler):
             target = PREFIX + operation
         source = app.sources[name]
         session = {"expires_at": expiry, "source": source.policy["origin"], "source_id": name,
-                   "network": source.network["bundle_id"], "sources": app.directory, "public_base": app.public_base}
+                   "network": source.network["bundle_id"], "sources": app.directory, "public_base": app.public_base,
+                   "classic": app.classic, "faucet": app.faucet}
         if self.path == "/client/v1/session":
             if self.header("X-Explorer-CSRF"):
                 self.collection_token(verify=True)
@@ -242,11 +243,15 @@ def create(address, policy, instance, verify, web, data_dir=None):
     sources = {key: Source(dict(policy, origin=value)) for key, value in origins.items()}
     assets = {"/" + path.relative_to(web).as_posix(): (TYPES[path.suffix], path.read_bytes())
               for path in web.rglob("*") if path.is_file() and path.suffix in TYPES}
+    if (web / "NOTICE.txt").is_file():
+        assets["/NOTICE.txt"] = ("text/plain; charset=utf-8", (web / "NOTICE.txt").read_bytes())
     assets["/"] = assets["/index.html"]
     server = Server(address)
     server.assets = assets
     server.sources = sources
     server.directory = [{"id": key, "origin": value} for key, value in origins.items()]
+    server.classic = policy.get("classic", False)
+    server.faucet = policy.get("faucet", False)
     server.public_base = policy.get("public_base")
     server.favorites = Favorites(data_dir, policy, instance)
     server.secret = secrets.token_bytes(32)

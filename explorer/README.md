@@ -7,6 +7,9 @@
 `local-node` 与 `bundled` 的独立含义、公布地址和监听端口、域名/HTTPS 操作步骤见
 [部署模式与访问地址](../docs/handbook/networking.md)。
 
+[双链浏览器预览与回退](../docs/client/m4.md)使用可选的 `ingress.client_preview` 布尔开关，默认关闭。
+启用后从 `/usdb` 进入 `/explorer/`，保留经典版首页和原有深链。外置代理需更新生成的 `nginx.locations.conf`。
+
 可选测试网水龙头、自动生成账户、限额和 `faucet fund` 一次性矿工补款命令见
 [水龙头手册](../docs/handbook/faucet.md)。该服务默认关闭，使用独立持久卷保存钱包和领取账本。
 

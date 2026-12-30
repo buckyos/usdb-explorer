@@ -7,6 +7,12 @@ docs
 image-security
 .cache
 
-web
+web/*
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src
 worker
 deploy/buckyos

@@ -62,6 +62,30 @@ class PublicServicesTests(unittest.TestCase):
         for forbidden in ("node.env", "usdb-indexer", "archive-data"):
             self.assertNotIn(forbidden, json.dumps(doc))
 
+    def test_opt_in_client_for_source_build_and_rollback(self):
+        self.config["ingress"]["client_preview"] = "false"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "client_preview"):
+            CONFIG.load_config(self.input, KIT)
+        self.config["ingress"].update(client_preview=True, exposure="public", explorer_url="https://example.test:28443")
+        self.prepare()
+        for name in ("web/src/portals.tsx", "web/package-lock.json", "explorer/networks/usdb-testnet-v1.json"):
+            self.assertEqual((self.state / "build" / name).read_bytes(), (ROOT / name).read_bytes())
+        self.assertFalse((self.state / "build/web/node_modules").exists())
+        self.assertFalse((self.state / "build/web/dist").exists())
+        config = CONFIG.read_json(self.state / "config.json")
+        routes = CONFIG.nginx_config(config, external=True)
+        self.assertIn('name="usdb-public-base" content="https://example.test:28443/explorer/"', routes)
+        self.assertNotIn('name="usdb-faucet"', routes)
+        self.assertNotIn("limit_req zone=", routes)
+        self.config["ingress"].pop("client_preview")
+        self.save()
+        with mock.patch.object(PUBLIC, "project_containers", return_value=[]):
+            PUBLIC.prepare(self.input, self.state, replace=True)
+        routes = CONFIG.nginx_config(CONFIG.read_json(self.state / "config.json"), external=True)
+        self.assertNotIn("X-USDB-Explorer", routes)
+        self.assertIn("location ^~ /explorer/ { access_log off; return 404; }", routes)
+
     def test_trends_are_explicit_and_independent_of_anchors(self):
         self.assertNotIn("USDB_TRENDS", self.prepare()["services"]["gateway"]["environment"])
         for invalid in (None, True, {}, {"enabled": 1}, {"enabled": True, "interval": 0}):
@@ -144,7 +168,7 @@ class PublicServicesTests(unittest.TestCase):
         self.assertEqual(CONFIG.read_json(self.state / "network.json")["rpcUrls"], ["https://explorer.example.com/rpc"])
         routes = (self.state / "nginx.locations.conf").read_text()
         self.assertIn("127.0.0.1:28081", routes)
-        self.assertIn("location /api/ { proxy_pass $usdb_gateway$request_uri; }", routes)
+        self.assertIn("location /api/ { access_log off; proxy_pass $usdb_gateway$request_uri; }", routes)
         self.assertNotIn("backend:4000", routes)
 
     def test_frontend_receives_numeric_visitor_ports_for_standard_and_forwarded_origins(self):

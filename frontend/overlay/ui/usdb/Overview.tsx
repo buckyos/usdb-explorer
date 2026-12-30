@@ -17,6 +17,21 @@ export default function Overview() {
   const [ tick, setTick ] = React.useState(0);
   const [ walletMessage, setWalletMessage ] = React.useState('');
   const [ walletPending, setWalletPending ] = React.useState(false);
+  const [ preview, setPreview ] = React.useState(false);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    void fetch('/explorer/', { method: 'HEAD', credentials: 'omit', redirect: 'error', cache: 'no-store',
+      referrerPolicy: 'no-referrer', signal: controller.signal })
+      .then(response => {
+        if (response.ok && !controller.signal.aborted && response.headers.get('X-USDB-Explorer') === 'preview-v1') {
+          setPreview(true);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timer));
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, []);
   const walletBusy = React.useRef(false);
   const network = data && {
     chainId: data.network.chain_id_hex, chainName: data.network.name,
@@ -78,6 +93,7 @@ export default function Overview() {
         { walletPending ? 'Waiting for wallet…' : 'Add network to wallet' }
       </button>
     </PageHeader>
+    { preview && <p><a className={ styles.cta } href="/explorer/">Try the dual-chain Explorer →</a></p> }
     { (setupIssue || walletMessage) && <p id="wallet-network-feedback" role="status" className={ styles.notice }>{ setupIssue || walletMessage }</p> }
     { error && <ErrorNotice message={ data ? error + ' Previously loaded values are shown below.' : error }/> }
     { !data && busy && <p role="status">Loading network data…</p> }

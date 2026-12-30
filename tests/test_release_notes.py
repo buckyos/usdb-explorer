@@ -47,6 +47,16 @@ class ReleaseNotesTests(unittest.TestCase):
         self.git("-c", "tag.gpgsign=false", "tag", "-a", tag, "-m", "Freeze fixture")
         return NOTES.build_changes(self.repo, tag, GATEWAY, frontend_image=FRONTEND, previous=self.previous if previous else None)
 
+    def test_client_source_requires_frontend_restart(self):
+        old = NOTES.source_inputs(self.repo, "HEAD")
+        directory = self.repo / "web/src"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "probe.ts").write_text("export const probe = true")
+        self.commit()
+        changed = NOTES.source_changes(old, NOTES.source_inputs(self.repo, "HEAD"))
+        self.assertEqual([(item["path"], item["impact"]) for item in changed],
+                         [("frontend_source_sha256", "restart_required")])
+
     def test_fragment_schema_matches_usdb_fields_and_rejects_invalid_values(self):
         _, original = self.fragment()
         for key, value in (("unknown", True), ("type", "feature"), ("scopes", ["consensus"]),
@@ -178,7 +188,7 @@ class ReleaseNotesTests(unittest.TestCase):
         changes = self.release()
         self.assertEqual(changes["compatibility"]["classification"], "network_reset")
         self.assertTrue(changes["compatibility"]["flags"]["restart_required"])
-        self.assertEqual({entry["path"] for entry in changes["compatibility"]["source_changes"]}, {"network", "images.postgres"})
+        self.assertEqual({entry["path"] for entry in changes["compatibility"]["source_changes"]}, {"network", "images.postgres", "frontend_source_sha256"})
 
     def test_network_reset_comparison_reads_each_revisions_catalog(self):
         # Published releases keep their own filenames after the current catalog is replaced.
@@ -197,7 +207,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.commit()
         changes = self.release()
         self.assertEqual(changes["compatibility"]["classification"], "network_reset")
-        self.assertEqual({entry["path"] for entry in changes["compatibility"]["source_changes"]}, {"network"})
+        self.assertEqual({entry["path"] for entry in changes["compatibility"]["source_changes"]}, {"network", "frontend_source_sha256"})
 
     def test_rules_scope_change_requires_network_reset(self):
         catalog = self.repo / "explorer/networks/usdb-testnet-v1.json"

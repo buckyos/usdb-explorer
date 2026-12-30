@@ -167,7 +167,11 @@ def load_config(path, kit):
     if "transaction" in rpc and not HASH.fullmatch(str(rpc["transaction"])):
         raise ValueError("transaction must be an existing mined transaction hash")
     ingress = value["ingress"]
-    fields(ingress, {"mode", "explorer_url"}, {"bind_address", "bind_address_ipv6", "web_port", "gateway_port", "http_port", "https_port", "tls", "exposure", "faucet_port"})
+    fields(ingress, {"mode", "explorer_url"}, {"bind_address", "bind_address_ipv6", "web_port", "gateway_port", "http_port", "https_port", "tls", "exposure", "faucet_port", "client_preview"})
+    if type(ingress.get("client_preview", False)) is not bool:
+        raise ValueError("ingress.client_preview must be a boolean")
+    if ingress.get("client_preview") and value["network"] != "usdb-testnet-v1":
+        raise ValueError("client_preview requires usdb-testnet-v1")
     if ingress["mode"] not in {"external", "bundled"}:
         raise ValueError("ingress.mode must be external or bundled")
     ingress.setdefault("exposure", "private")
@@ -287,6 +291,54 @@ def faucet_token(credentials):
     return hashlib.sha256(b"usdb-faucet-proxy-v1:" + credentials["backend"].encode()).hexdigest()
 
 
+def client_routes(config, external):
+    """Publish a separate static mount without forwarding visitor headers or query strings."""
+    ingress = config["ingress"]
+    fallback = "    location ^~ /explorer/ { access_log off; return 404; }\n"
+    if not ingress.get("client_preview"):
+        return "    location = /explorer { access_log off; return 404; }\n" + fallback
+    url = endpoint(ingress["explorer_url"], origin=True)
+    host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+    port = "" if url.port in (None, 443 if url.scheme == "https" else 80) else f":{url.port}"
+    site = f"{url.scheme}://{host}{port}"
+    metadata = f'<meta name="usdb-classic" content="{site}">'
+    if ingress.get("exposure") == "public" and url.scheme == "https":
+        metadata += f'<meta name="usdb-public-base" content="{site}/explorer/">'
+    if config.get("faucet", {}).get("enabled"):
+        metadata += '<meta name="usdb-faucet" content="enabled">'
+    common = """        access_log off;
+        if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host $host;
+        proxy_set_header Content-Length "";
+        proxy_set_header Accept-Encoding "";
+        proxy_hide_header Set-Cookie;
+        add_header X-Content-Type-Options nosniff;
+        add_header Referrer-Policy no-referrer;
+"""
+    if not external:
+        common += "        limit_req zone=usdb_client burst=24 nodelay;\n        limit_req_status 429;\n"
+    return f"""    location = /explorer {{ access_log off; absolute_redirect off; return 302 /explorer/; }}
+    location = /explorer/ {{
+{common}        proxy_hide_header Cache-Control;
+        proxy_hide_header ETag;
+        add_header Cache-Control no-store;
+        add_header X-USDB-Explorer preview-v1;
+        add_header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'";
+        sub_filter '</head>' '{metadata}</head>';
+        proxy_pass $usdb_frontend/explorer/index.html;
+    }}
+    location = /explorer/NOTICE.txt {{
+{common}        proxy_pass $usdb_frontend/explorer/NOTICE.txt;
+    }}
+    location ^~ /explorer/assets/ {{
+{common}        if ($uri !~ "^/explorer/assets/[a-zA-Z0-9_.-]+[.](js|css|png|svg)$") {{ return 404; }}
+        proxy_pass $usdb_frontend$uri;
+    }}
+""" + fallback
+
+
 def nginx_config(config, *, external=False, proxy_token=None):
     """Generate the same protected routing for an existing server or the optional container."""
     ingress = config["ingress"]
@@ -309,16 +361,18 @@ def nginx_config(config, *, external=False, proxy_token=None):
     location = /rpc/healthz {{ proxy_pass $usdb_gateway/healthz; }}
     location = /network.json {{ proxy_pass $usdb_gateway/network.json; }}
     location = /api {{ return 404; }}
-    location /api/ {{ proxy_pass $usdb_gateway$request_uri; }}
+    location /api/ {{ access_log off; proxy_pass $usdb_gateway$request_uri; }}
     location /socket {{ return 404; }}
     location / {{ proxy_pass $usdb_frontend$request_uri; }}
 """
+    routes += client_routes(config, external)
     if config.get("faucet", {}).get("enabled"):
         if not re.fullmatch(r"[0-9a-f]{64}", proxy_token or ""):
             raise ValueError("faucet ingress requires its private proxy token")
         upstream = f"{host}:{ingress['faucet_port']}" if external else "faucet:8080"
         routes += f"""    set $usdb_faucet http://{upstream};
     location ^~ /api/faucet/v1/ {{
+        access_log off;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -327,7 +381,7 @@ def nginx_config(config, *, external=False, proxy_token=None):
     }}
 """
     else:
-        routes += '    location ^~ /api/faucet/v1/ { default_type application/json; add_header Cache-Control "no-store"; return 200 \'{"enabled":false,"status":"disabled"}\'; }\n'
+        routes += '    location ^~ /api/faucet/v1/ { access_log off; default_type application/json; add_header Cache-Control "no-store"; return 200 \'{"enabled":false,"status":"disabled"}\'; }\n'
     if external:
         # Operators include only these locations inside an existing domain's server block.
         return "# Include inside the existing explorer server block; TLS and listeners remain operator-owned.\n" + routes
@@ -341,7 +395,8 @@ def nginx_config(config, *, external=False, proxy_token=None):
         if ingress.get("bind_address_ipv6"):
             listen += "    listen [::]:8443 ssl ipv6only=on;\n"
         redirect = f"server {{\n{http_listen}    server_name {origin.hostname}; return 308 {ingress['explorer_url']}$request_uri; }}\n"
-    return f"events {{ worker_connections 512; }}\nhttp {{\nserver_tokens off;\n{redirect}server {{\n{listen}    server_name {origin.hostname};\n{routes}}}\n}}\n"
+    limits = "limit_req_zone $binary_remote_addr zone=usdb_client:1m rate=12r/s;\n" if ingress.get("client_preview") else ""
+    return f"events {{ worker_connections 512; }}\nhttp {{\nserver_tokens off;\naccess_log off;\n{limits}{redirect}server {{\n{listen}    server_name {origin.hostname};\n{routes}}}\n}}\n"
 
 
 def proxy_port_bindings(ingress, published, target):

@@ -19,7 +19,7 @@ PUBLIC = re.compile(
     r"/api/(?:v2/(?:addresses/|internal-transactions|addresses/0x[a-fA-F0-9]{40}/internal-transactions"
     r"|transactions/0x[a-f0-9]{64}/internal-transactions"
     r"|(?:blocks|transactions|addresses)(?:/(?:0x[a-fA-F0-9]{40,64}|[0-9]{1,20})(?:/transactions)?)?)"
-    r"|usdb/v1/(?:overview|trends|blocks/0x[a-f0-9]{64}/economics|passes/[a-f0-9]{64}i[0-9]{1,10}(?:/history)?"
+    r"|usdb/v1/(?:overview|trends|passes|blocks/0x[a-f0-9]{64}/economics|passes/[a-f0-9]{64}i[0-9]{1,10}(?:/history)?"
     r"|bitcoin/blocks/(?:[a-f0-9]{64}|[0-9]{1,10})))"
 )
 
@@ -90,6 +90,7 @@ class Preview(BaseHTTPRequestHandler):
 def preview(live, port=0):
     web = ROOT / "web/dist"
     assets = {BASE: ((web / "index.html").read_bytes(), "text/html; charset=utf-8")}
+    assets[BASE + "NOTICE.txt"] = ((web / "NOTICE.txt").read_bytes(), "text/plain; charset=utf-8")
     types = {".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".svg": "image/svg+xml"}
     for file in (web / "assets").iterdir():
         if file.is_file() and file.suffix in types and not file.is_symlink():

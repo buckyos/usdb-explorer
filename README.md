@@ -11,7 +11,7 @@ USDB 区块浏览器与公共 RPC 接入服务。包含 Blockscout 集成、USDB
 
 [M2 开发与验证](docs/client/m2.md)介绍共用的 React 客户端、BuckyOS 只读 Worker 和私有 PIKG 构建。
 新版网站和 App 共用[双链浏览设计](docs/client/dual-chain.md)，可查询测试网区块、交易、地址与矿工证，按 USDB 区块核对 Bitcoin 锚点和本块费用。启用[双链关联索引](docs/client/anchor-index.md)后可反查 BTC 区块的 USDB 引用，查看近期锚点和矿工证历史事件。两种入口都需要可用的远端 Explorer 查询服务。进度与待验收项见[开发计划](docs/client/delivery.md)。
-当前发布仍使用原有 Blockscout 前端。完整产品规划与离线原型见[设计与评审](docs/client/README.md)。
+[M4 入口与验收](docs/client/m4.md)说明如何在保留 Blockscout 首页的同时启用 `/explorer/`，以及独立 App 的试用、签名检查和回退。完整产品规划与离线原型见[设计与评审](docs/client/README.md)。
 
 ## 使用
 

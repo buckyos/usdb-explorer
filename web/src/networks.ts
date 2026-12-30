@@ -19,7 +19,7 @@ export const {identity, registry} = activeNetwork
 export class ReadError extends Error {}
 export type ReadScope = {readonly signal: AbortSignal, readonly sourceId: string}
 type Entry = {id: string, origin: string}
-export type Directory = {sources: Entry[], publicBase: string | null}
+export type Directory = {sources: Entry[], publicBase: string | null, classic: string | null, faucet: boolean}
 const validId = /^[a-z][a-z0-9-]{0,31}$/
 const sourceKey = ["usdb-explorer", app ? "app" : "site", location.pathname,
   identity.bundle_id, identity.chain_id, identity.genesis_hash].join(":")
@@ -51,11 +51,14 @@ function publicMount(value: unknown) {
   } catch { return null }
 }
 
-function validate(sources: Entry[], base: unknown): Directory {
+function validate(sources: Entry[], base: unknown, classic: unknown, faucet: unknown): Directory {
   if (sources.length < 1 || sources.length > 4 || sources[0].id !== "default" ||
       sources.some(s => !validId.test(s.id)) || new Set(sources.map(s => s.id)).size !== sources.length)
     throw new ReadError("INVALID_DIRECTORY")
-  return {sources, publicBase: publicMount(base)}
+  const publicBase = publicMount(base)
+  const origin = app ? (classic === true && publicBase ? new URL(publicBase).origin : null)
+    : classic === location.origin ? location.origin : null
+  return {sources, publicBase, classic: origin, faucet: !!origin && faucet === true && identity.bundle_id === "usdb-testnet-v1"}
 }
 
 const sitePrefix = (id: string) => id === "default" ? "" : "/sources/" + id
@@ -65,7 +68,8 @@ function readSiteConfig() {
   const mirrors = meta("mirrors")
   const ids = ["default", ...(mirrors ? mirrors.split(",") : [])]
   try {
-    return validate(ids.map(id => ({id, origin: location.origin + sitePrefix(id)})), meta("public-base"))
+    return validate(ids.map(id => ({id, origin: location.origin + sitePrefix(id)})), meta("public-base"),
+      meta("classic"), meta("faucet") === "enabled")
   } catch { return null }
 }
 
@@ -103,7 +107,7 @@ export function session(raw: unknown, id: string) {
   if (!Array.isArray(data.sources) || data.sources.some(item =>
       typeof item?.id !== "string" || typeof item.origin !== "string" ||
       !/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(item.origin))) throw new ReadError("INVALID_DIRECTORY")
-  const directory = validate(data.sources, data.public_base)
+  const directory = validate(data.sources, data.public_base, data.classic, data.faucet)
   const source = selected(directory, id).origin
   if (data.source_id !== id || data.source !== source) throw new ReadError("SOURCE_UNKNOWN")
   return {directory, source, expires: Number(data.expires_at) * 1000}

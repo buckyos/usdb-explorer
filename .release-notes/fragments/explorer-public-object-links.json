@@ -14,7 +14,7 @@
     "仅在用户操作时生成链接，排除来源偏好、会话、分页游标和私人收藏。剪贴板不可用时提供手动复制，未配置公开站点时提示用户。"
   ],
   "operator_actions": [
-    "为支持新版路由的公开站点核实匿名访问后，在网站设置 usdb-public-base，或在 App 组装时通过 --public-base 指定相应 HTTPS 入口。"
+    "先核实新版公开站点可匿名访问。开启预览的公开 HTTPS 站点由生成的代理配置提供分享基址。独立托管可设置 usdb-public-base，App 组装可使用 --public-base。"
   ],
   "compatibility": {
     "network_reset": false,

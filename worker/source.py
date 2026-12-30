@@ -71,6 +71,10 @@ def directory(policy):
         require(target not in targets, "INVALID_DIRECTORY", 400)
         targets.add(target)
     base = policy.get("public_base")
+    classic, faucet = policy.get("classic", False), policy.get("faucet", False)
+    require(type(classic) is bool and type(faucet) is bool and (not classic or base is not None)
+            and (not faucet or (classic and policy.get("network", {}).get("bundle_id") == "usdb-testnet-v1")),
+            "INVALID_DIRECTORY", 400)
     if base is not None:
         require(isinstance(base, str) and len(base) <= 512, "INVALID_PUBLIC_BASE", 400)
         url = urlsplit(base)

@@ -105,6 +105,10 @@ class PolicyTest(unittest.TestCase):
         address = "https://west.example.test"
         policy = dict(POLICY, public_base=PUBLIC, mirrors={"west": address})
         self.assertEqual(source.directory(policy)["west"], address)
+        for bad in (dict(classic=True), dict(classic="true", public_base=PUBLIC), dict(faucet=True, public_base=PUBLIC),
+                    dict(classic=True, faucet=True, public_base=PUBLIC, network={"bundle_id": "usdb-mainnet-v1"})):
+            with self.assertRaises(source.Fault):
+                source.directory(dict(POLICY, **bad))
         for mirrors in ({"default": address}, {"bad/id": address}, {"a": "http://other.test"},
                         {"west": address, "east": address + ":443"}, {"west": POLICY["origin"]}, [],
                         {f"n{i}": f"https://node{i}.test" for i in range(4)}):
@@ -388,7 +392,7 @@ class IntegrationTest(unittest.TestCase):
         if multiple:
             self.mirror = self.upstream.mirror
             self.west = POLICY["origin"] + ":" + str(self.mirror.server_port)
-            policy.update(mirrors={"west": self.west}, public_base=PUBLIC)
+            policy.update(mirrors={"west": self.west}, public_base=PUBLIC, classic=True, faucet=True)
         self.verify = Mock(return_value=True)
         (tmp / "index.html").write_text("Explorer")
         web = ROOT / "web/dist-buckyos"
@@ -454,6 +458,7 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.call("/client/v1/session", headers={"Cookie": ""})[0], 401)
         directory = self.call("/client/v1/session")[1]
         self.assertEqual(directory["public_base"], PUBLIC)
+        self.assertTrue(directory["classic"] and directory["faucet"])
         self.assertEqual(directory["sources"], [{"id": "default", "origin": self.origin},
                                                 {"id": "west", "origin": self.west}])
         for target in ("sources/default/overview", "sources/missing/overview", "sources/w%65st/overview",
@@ -609,6 +614,18 @@ class IntegrationTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("EXPLORER_SCRIPT_ARCHIVE"), "requires the script archive from pikg build")
     def test_isolated_worker_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "candidate"
+            stage = [sys.executable, "-B", str(ROOT / "deploy/buckyos/stage.py"),
+                     "--owner", "alice", "--zone", ZONE, "--zone-id", "did:bns:alice",
+                     "--origin", POLICY["origin"], "--classic", "--faucet", "--require-signed", str(target)]
+            self.assertNotEqual(subprocess.run(stage, capture_output=True).returncode, 0)
+            self.assertFalse(target.exists())
+            subprocess.run(stage + ["--public-base", PUBLIC], check=True)
+            self.assertTrue(json.loads((target / "delivery.json").read_bytes())["requireSigned"])
+            packed = json.loads((target / "dist/policy.json").read_bytes())
+            self.assertTrue(packed["classic"] and packed["faucet"])
+            self.assertEqual(packed["public_base"], PUBLIC)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             with tarfile.open(os.environ["EXPLORER_SCRIPT_ARCHIVE"]) as archive:
@@ -617,6 +634,12 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(policy["network"], NETWORK)
             self.assertEqual(policy["registry"], POLICY["registry"])
             self.assertFalse(list(root.rglob("*.key")))
+            notice = (root / "web/NOTICE.txt").read_text()
+            for pkg in ("react", "react-dom", "scheduler", "lucide-react"):
+                self.assertIn((root / f"LICENSE.{pkg}").read_text(), notice)
+            script = next((root / "web/assets").glob("*.js")).read_text()
+            for method in ("window.ethereum", "wallet_addEthereumChain", "eth_getBlockByNumber", "/network.json"):
+                self.assertNotIn(method, script)
             for name in ("main.py", "source.py", "favorites.py"):
                 self.assertEqual((root / name).read_bytes(), (ROOT / "worker" / name).read_bytes())
             owner = policy["owner"]
@@ -682,8 +705,21 @@ main.main()
         base = "https://" + HOST
         page.context.add_cookies([dict(name=worker.SESSION[:-1], value=self.cookie, url=base)])
 
+        wallet = {"wrong": True}
+        page.add_init_script("window.operations = []; window.ethereum = {request: async value => window.operations.push(value)}")
         def proxy(route):
             request = route.request
+            if mode == "website" and request.url in (base + "/rpc", base + "/network.json"):
+                self.assertNotIn("cookie", request.all_headers())
+                if request.method == "GET":
+                    return route.fulfill(json=dict(chainId=NETWORK["chain_id_hex"], chainName="USDB Testnet",
+                        nativeCurrency=dict(name="USDB", symbol="USDB", decimals=18), rpcUrls=[base + "/rpc"], blockExplorerUrls=[base],
+                        iconUrls=["https://other.example.test/never"]))
+                payload = request.post_data_json
+                self.assertIn(payload["method"], ("eth_chainId", "eth_getBlockByNumber"))
+                result = NETWORK["chain_id_hex"] if payload["method"] == "eth_chainId" else {
+                    "hash": HASH if wallet["wrong"] else NETWORK["genesis_hash"]}
+                return route.fulfill(json=dict(jsonrpc="2.0", result=result, id=payload["id"]))
             if request.method != "GET":
                 self.assertEqual((mode, request.method, request.url), ("app", "PUT", base + PREFIX + "favorites"))
             if request.url == f"https://desktop.{ZONE}/":
@@ -714,6 +750,7 @@ main.main()
                 if directory and path == "/":
                     index = (ROOT / "web/dist/index.html").read_text()
                     config = f'<meta name="usdb-mirrors" content="west"><meta name="usdb-public-base" content="{PUBLIC}">'
+                    config += f'<meta name="usdb-classic" content="{base}"><meta name="usdb-faucet" content="enabled">'
                     route.fulfill(content_type="text/html", body=index.replace("</head>", config + "</head>"))
                 else:
                     route.fulfill(path=ROOT / "web/dist" / ("index.html" if path == "/" else path[1:]))
@@ -723,10 +760,31 @@ main.main()
         page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 3)
         if directory:
+            site = "https://public.example.test" if mode == "app" else base
+            faucet = page.get_by_role("link", name="测试网水龙头")
+            self.assertEqual(faucet.get_attribute("href"), site + "/usdb/faucet")
+            self.assertEqual(faucet.get_attribute("rel"), "noopener noreferrer")
+            self.assertEqual(page.evaluate("operations"), [])
+            if mode == "app":
+                self.assertEqual(page.get_by_role("link", name="前往网站添加网络").get_attribute("href"), site + "/usdb")
+                self.assertEqual(page.get_by_role("button", name="添加测试网到钱包").count(), 0)
+            else:
+                button = page.get_by_role("button", name="添加测试网到钱包")
+                button.click()
+                page.get_by_text("无法核实 RPC", exact=False).wait_for()
+                self.assertEqual(page.evaluate("operations"), [])
+                wallet["wrong"] = False
+                button.click()
+                page.get_by_text("请求已完成", exact=False).wait_for()
+                self.assertEqual(page.evaluate("operations"), [{"method": "wallet_addEthereumChain", "params": [{
+                    "chainId": NETWORK["chain_id_hex"], "chainName": "USDB Testnet",
+                    "nativeCurrency": dict(name="USDB", symbol="USDB", decimals=18), "rpcUrls": [base + "/rpc"],
+                    "blockExplorerUrls": [base], "iconUrls": [base + "/assets/usdb/logo.png"]}]}])
             self.review_network(page, requests, mode)
             context.close()
             self.assertEqual(errors, [])
             return
+        self.assertEqual(page.locator(".portals").count(), 0)
         self.assertNotIn("模拟", page.locator("body").inner_text())
         for width in (320, 390, 538, 960, 1280):
             page.set_viewport_size({"width": width, "height": 346 if width == 538 else 850})
@@ -853,6 +911,7 @@ main.main()
         def reads(paths):
             return [p for p in paths if p.startswith(("/api/", "/client/", "/sources/"))]
         self.assertEqual(reads(requests[before:]), [mirror + ("overview" if mode == "app" else "usdb/v1/overview")])
+        self.assertEqual(page.locator(".portals").count(), 0)
         self.mirror.data[OVERVIEW] = (503, {"error": {"code": "SOURCE_UNAVAILABLE"}})
         page.reload()
         page.get_by_text("暂时无法连接数据源", exact=False).wait_for()
@@ -874,6 +933,7 @@ main.main()
         picker.click()
         west.click()
         page.get_by_text("#967,967", exact=True).wait_for()
+        self.assertEqual(page.get_by_role("button", name="添加测试网到钱包").count(), 0)
         self.assertIsNone(page.evaluate("history.state"))
         page.go_back()
         page.get_by_text("转出 · 执行成功", exact=True).wait_for()

@@ -232,6 +232,7 @@ class IngressContainers(unittest.TestCase):
     def test_bundled_http_resolves_private_services_and_preserves_routes(self):
         config = {"ingress": {"mode": "bundled", "exposure": "public", "bind_address": "0.0.0.0",
                               "explorer_url": "http://192.0.2.10:38080"}}
+        config["ingress"]["client_preview"] = True
         path = self.root / "bundled-http.conf"
         path.write_text(nginx_config(config))
         name = self.start("http", ["-p", "127.0.0.1::8080"], path)
@@ -243,6 +244,8 @@ class IngressContainers(unittest.TestCase):
                                 ("/api/v2/addresses/?items_count=50", "/api/v2/addresses/?items_count=50"),
                                 ("/api/v2/internal-transactions?index=2&block_number=154402",
                                  "/api/v2/internal-transactions?index=2&block_number=154402"),
+                                ("/explorer/?private=discard", "frontend:/explorer/index.html"),
+                                ("/explorer/assets/test.js?private=discard", "frontend:/explorer/assets/test.js"),
                                 ("/blocks/35", "frontend:/blocks/35")):
             status, body, _ = self.request(origin + route, method="POST" if route == "/rpc" else "GET")
             self.assertEqual((status, body), (200, expected))
@@ -256,6 +259,7 @@ class IngressContainers(unittest.TestCase):
         name = self.start("external", ["-p", "127.0.0.1::8080"], path)
         port = self.docker("port", name, "8080/tcp").rsplit(":", 1)[1]
         self.docker("exec", name, "nginx", "-t")
+        self.assertEqual(self.request("http://127.0.0.1:" + port + "/explorer/")[0], 404)
         self.assertEqual(self.request("http://127.0.0.1:" + port + "/rpc", method="POST")[:2], (200, "/"))
         self.assertEqual(self.request("http://127.0.0.1:" + port + "/api/v2/transactions")[1], "/api/v2/transactions")
 

@@ -17,25 +17,27 @@ def write(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None):
+def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None, classic=False, faucet=False,
+          require_signed=False):
     """Pin owner, Zone, network and remote service before building the PIKG."""
     if not (hostname(zone) and len(zone) <= 240 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,43}", owner)
             and re.fullmatch(r"did:[a-z0-9]+:[A-Za-z0-9._:-]{1,220}", zone_id)):
         raise ValueError("Expected canonical Zone host, Zone DID and BNS owner")
     policy = dict(zone=zone, zone_id=zone_id, owner=owner, origin=endpoint,
-                  mirrors={}, public_base=public_base)
+                  mirrors={}, public_base=public_base, classic=classic, faucet=faucet)
     for spec in mirrors:
         name, sep, value = spec.partition("=")
         if not sep or name in policy["mirrors"]:
             raise ValueError("Expected unique mirror ID=https://host")
         policy["mirrors"][name] = value
-    directory(policy)
     app = parse((HERE / "app.json").read_bytes())
     app["owner"] = app["author"] = "did:bns:" + owner
     app["did"] = "did:bns:usdbexplorer." + owner
     app_dir = ROOT / "web/dist-buckyos"
     bundle = list((app_dir / "assets").glob("*.js"))
-    if len(bundle) != 1 or "/client/v1/" not in bundle[0].read_text():
+    script_text = bundle[0].read_text() if len(bundle) == 1 else ""
+    if ("/client/v1/" not in script_text or not (app_dir / "NOTICE.txt").is_file() or
+            any(key in script_text for key in ("wallet_addEthereumChain", "window.ethereum", "/network.json"))):
         raise ValueError("Build the BuckyOS client first")
     if any(p.is_symlink() for p in app_dir.rglob("*")):
         raise ValueError("Unexpected symlink in Web build")
@@ -43,6 +45,12 @@ def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None):
     network = dict(bundle_id=catalog["bundle_id"], chain_id=str(catalog["chain_id"]),
                    chain_id_hex=hex(catalog["chain_id"]), genesis_hash=catalog["genesis_block_hash"],
                    btc_network=catalog["btc_network_id"], btc_index_origin_height=catalog["btc_index_origin_height"])
+    policy["network"] = network
+    version = app["version"]
+    if (parse((ROOT / "web/package.json").read_bytes())["version"] != version or
+            parse((HERE / "pikg.json").read_bytes())["pikg_file"] != f"usdbexplorer-{version}.pikg"):
+        raise ValueError("Web, App and PIKG versions must match")
+    directory(policy)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     meta = output / "dapp_meta"
     meta.mkdir()
@@ -50,15 +58,14 @@ def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None):
     shutil.copyfile(HERE / "pikg.json", meta / "pikg.json")
     script = output / "dist"
     script.mkdir()
-    write(script / "policy.json", dict(policy, network=network,
-                                       registry=catalog["btc_activation_registry_id"]))
+    write(script / "policy.json", dict(policy, registry=catalog["btc_activation_registry_id"]))
     for name in ("main.py", "source.py", "favorites.py"):
         shutil.copyfile(ROOT / "worker" / name, script / name)
     shutil.copytree(app_dir, script / "web")
     for name in ("react", "react-dom", "scheduler", "lucide-react"):
         shutil.copyfile(ROOT / "web/node_modules" / name / "LICENSE", script / f"LICENSE.{name}")
     write(output / "delivery.json", dict(zone=zone, owner=owner, appDid=app["did"], appType="dapp",
-          subpackages=["script"], grant=[], requireSigned=False, requireAppDid=True))
+          subpackages=["script"], grant=[], requireSigned=require_signed, requireAppDid=True))
 
 
 if __name__ == "__main__":
@@ -67,6 +74,10 @@ if __name__ == "__main__":
         parser.add_argument("--" + field, required=True)
     parser.add_argument("--mirror", action="append", default=[], metavar="ID=HTTPS_ORIGIN")
     parser.add_argument("--public-base", help="Reviewed HTTPS website mount ending in / for public links")
+    parser.add_argument("--classic", action="store_true", help="Enable classic pages at the reviewed public website origin")
+    parser.add_argument("--faucet", action="store_true", help="Link to the reviewed classic testnet faucet")
+    parser.add_argument("--require-signed", action="store_true", help="Require an author signature during Cookbook verification")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    stage(args.output.resolve(), args.zone, args.zone_id, args.owner, args.origin, args.mirror, args.public_base)
+    stage(args.output.resolve(), args.zone, args.zone_id, args.owner, args.origin, args.mirror, args.public_base,
+          args.classic, args.faucet, args.require_signed)

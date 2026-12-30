@@ -346,7 +346,12 @@ def source_inputs(repo, revision):
             "images": {key: value["reference"] for key, value in sorted(lock["images"].items())},
             "gateway_source_sha256": sha256_bytes(gateway.encode())}
     if lock["images"]["frontend"].get("build_from_source"):
-        frontend = git(repo, "ls-tree", "-r", revision, "--", "frontend")
+        inputs = ["frontend"]
+        if "COPY web/package.json" in read("frontend/Dockerfile"):
+            inputs.extend(["web/src", "web/package.json", "web/package-lock.json", "web/index.html",
+                           "web/tsconfig.json", "web/vite.config.ts", "explorer/networks/usdb-testnet-v1.json",
+                           ".dockerignore"])
+        frontend = git(repo, "ls-tree", "-r", revision, "--", *inputs)
         require(bool(frontend), "custom frontend source is missing")
         result["frontend_source_sha256"] = sha256_bytes(frontend.encode())
     return result

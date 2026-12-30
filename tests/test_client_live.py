@@ -101,6 +101,11 @@ class LiveExplorer(unittest.TestCase):
         econ = cls.live.read("/api/usdb/v1/blocks/" + cls.hash + "/economics")
         cls.report = source.economics(econ, cls.hash, POLICY)["economics"]
 
+    def test_candidates(self):
+        path = "/api/usdb/v1/passes"
+        data = source.candidate_page(self.live.read(path), path, POLICY)
+        print("Candidates on first page:", len(data["items"]), "more:", bool(data.get("next_cursor")))
+
     def test_api(self):
         from public_checks import check_explorer
         # Exercise the CLI visitor checks, without pretending to have the private

@@ -232,6 +232,14 @@ def prepare(config_path, root, *, replace=False, credentials_file=None, kit=KIT)
         if lock["images"]["frontend"].get("build_from_source"):
             shutil.copytree(kit.parent / "frontend", staging / "build/frontend",
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            client = staging / "build/web"
+            shutil.copytree(kit.parent / "web/src", client / "src")
+            for name in ("package.json", "package-lock.json", "index.html", "tsconfig.json", "vite.config.ts"):
+                shutil.copyfile(kit.parent / "web" / name, client / name)
+            network = Path("networks/usdb-testnet-v1.json")
+            target = staging / "build/explorer" / network
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(kit / network, target)
         write_json(staging / "deployment.json", {"schema_version": DEPLOYMENT_SCHEMA,
                    "release_version": version, "state_dir": str(root), "files": file_hashes(staging)})
         # Keep secrets private even when prepare is run with a permissive shell umask.

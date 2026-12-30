@@ -7,6 +7,7 @@ import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, 
 import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
 import {NetworkPicker, PublicLink} from "./network-tools"
 import {activeNetwork, preference, rememberSource} from "./networks"
+import {Portals} from "./portals"
 import {Trends} from "./trends"
 import {ChainLists, callsLink} from "./lists"
 import {Favorites, Follow} from "./favorites"
@@ -402,6 +403,7 @@ function ChainPage({data, route}: {data: Data, route: string}) {
     {gap !== null && gap > 0n && <p className="warning">索引落后 {format(String(gap))} 个区块，当前可查询到高度 {format(view.indexed!)}。</p>}
     {(!route || route === "bitcoin") && <>
       <SearchBox key={route} bitcoin={!!route} indexed={indexed}/>
+      {!route && <Portals view={view} page={page} route={route}/>}
       <Metrics view={view}/>
       {view.anchors && <IndexCard index={view.anchors} head={view.head}/>}
       {(!view.anchors?.latest || view.anchors.latest.hash !== view.indexedHash) &&
@@ -421,6 +423,7 @@ function ChainPage({data, route}: {data: Data, route: string}) {
       <Info rows={[["BTC 最新高度", view.anchors?.tip ? "Bitcoin Core 已同步的主网链头" : "当前数据源未提供可核对的 Bitcoin 链头"], ["BH 稳定高度", "余额历史服务可提供的稳定上限"],
         ["矿工证索引", "已提交的 Bitcoin 历史状态高度"], ["锚点复用年龄", "连续引用相同锚点的 USDB 子块数，首次使用为 0。"]]}/>
     </Panel>}
+    {route && <Portals view={view} page={page} route={route}/>}
     {page.partial && <p className="warning">部分查询失败，仅展示已核对的匹配记录。</p>}
     {page.trends && <Trends data={page.trends} view={view} message={message}/>}
     {(page.accounts || page.calls) && <ChainLists page={page} route={route} view={view}/>}
@@ -545,7 +548,7 @@ function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id:
           <button onClick={retry}>重新查询</button></section></> :
         state.data ? <ChainPage data={state.data} route={route}/> : <p className="empty" role="status">正在核对网络与索引…</p>}
       </main>
-      <footer><span>来源 · {source}</span><span>{state.data && date(state.data.view.updated)}</span></footer>
+      <footer><span>来源 · {source}</span><a href="./NOTICE.txt" target="_blank" rel="noopener noreferrer">第三方声明</a><span>{state.data && date(state.data.view.updated)}</span></footer>
     </div>
   </>
 }

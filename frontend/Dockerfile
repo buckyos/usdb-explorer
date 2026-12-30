@@ -1,6 +1,16 @@
 # Derived from Blockscout frontend v2.3.5 Dockerfile (GPL-3.0 license).
 # Keep runtime scripts and locked dependencies aligned with frontend/upstream.lock.json.
 ARG NODE_IMAGE
+FROM ${NODE_IMAGE} AS client
+WORKDIR /client/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
+COPY web/src ./src
+COPY frontend/overlay/public/assets/usdb/logo.png /client/frontend/overlay/public/assets/usdb/logo.png
+COPY explorer/networks/usdb-testnet-v1.json /client/explorer/networks/usdb-testnet-v1.json
+RUN npm run build
+
 FROM ${NODE_IMAGE} AS source
 RUN apk add --no-cache python3
 COPY frontend /custom
@@ -192,6 +202,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 # Traced standalone files may contain upstream defaults captured before favicon generation.
 # Copy the final public assets last so they cannot overwrite the approved USDB icons.
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=client --chown=nextjs:nodejs /client/web/dist ./public/explorer
 RUN ["chmod", "-R", "777", "./public"]
 
 ENTRYPOINT ["./entrypoint.sh"]

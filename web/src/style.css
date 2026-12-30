@@ -510,3 +510,14 @@ aside .share ~ button, aside dialog button { margin-left: 0 }
   aside:has(.share) > span { width: 100% }
   aside .share, aside .share ~ button { gap: 3px }
 }
+
+.portals { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 22px;
+  margin: 0 0 12px; font-size: 13px }
+.portals a, .portals button { min-height: 38px; font-weight: 550 }
+.portals svg { width: 16px; height: 16px }
+.portals small { color: var(--muted); font-size: 13px }
+.portals small[role] { width: 100%; text-align: end }
+@media (max-width: 620px) {
+  .portals { justify-content: flex-start; gap: 0 14px }
+  .portals small[role] { text-align: start }
+}
