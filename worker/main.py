@@ -1,6 +1,7 @@
 """BuckyOS standard Python Worker for the USDB Explorer read-only client."""
 
 import base64
+import hmac
 import http.client
 import json
 import logging
@@ -12,6 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from favorites import Favorites, MAX_BYTES, decode
 from source import PREFIX, Fault, Source, hostname, parse, require
 
 ROOT = Path(__file__).resolve().parent
@@ -97,12 +99,44 @@ class App(BaseHTTPRequestHandler):
         require(type(user.get("exp")) is int and user["exp"] > time.time(), "LOGIN_REQUIRED", 401)
         require(user.get("principal_kind") == "user" and user.get("sub") == self.server.owner
                 and user.get("restricted", False) is False, "OWNER_REQUIRED", 403)
+        self.verified_token = token
         return user["exp"]
+
+    def collection_token(self, verify):
+        app = self.server
+        bound = (app.favorites.scope + ":" + self.verified_token).encode()
+        token = hmac.digest(app.secret, bound, "sha256").hex()
+        if verify:
+            supplied = self.header("X-Explorer-CSRF")
+            require(supplied.isascii() and hmac.compare_digest(token, supplied), "FAVORITES_SESSION", 403)
+        return token
+
+    def favorites(self, expiry):
+        app = self.server
+        token = self.collection_token(verify=self.command == "PUT")
+        replacement = None
+        if self.command == "PUT":
+            require(self.header("Origin") == "https://" + app.host, "ORIGIN_DENIED", 403)
+            length = self.header("Content-Length")
+            require(self.header("Content-Type") == "application/json" and
+                    re.fullmatch(r"[1-9][0-9]{0,5}", length) and int(length) <= MAX_BYTES,
+                    "INVALID_REQUEST", 400)
+            body = self.rfile.read(int(length))
+            require(len(body) == int(length), "INVALID_REQUEST", 400)
+            replacement = decode(body)
+            expiry = self.session()
+        data = app.favorites.access(expiry, replacement)
+        if replacement is None:
+            expiry = self.session()
+        payload = dict(collection=data, expires_at=expiry, csrf=token, network=app.favorites.network)
+        return "application/json", json.dumps(payload, ensure_ascii=False).encode()
 
     def route(self):
         app = self.server
-        require(self.command == "GET", "READ_ONLY", 405)
-        require(self.header("Content-Length") in ("", "0") and not self.headers.get_all("Transfer-Encoding")
+        private = self.path == PREFIX + "favorites"
+        require(self.command == "GET" or (private and self.command == "PUT"), "READ_ONLY", 405)
+        require((self.command == "PUT" or self.header("Content-Length") in ("", "0"))
+                and not self.headers.get_all("Transfer-Encoding")
                 and self.requestline.split()[1] == self.path, "INVALID_REQUEST", 400)
         if self.path in app.assets:
             return app.assets[self.path]
@@ -112,8 +146,12 @@ class App(BaseHTTPRequestHandler):
                 and self.header("Sec-Fetch-Site") in ("", "same-origin", "none"), "ORIGIN_DENIED", 403)
         require(app.allow(), "RATE_LIMITED", 429)
         expiry = self.session()
+        if private:
+            return self.favorites(expiry)
         session = {"expires_at": expiry, "source": app.origin, "network": app.source.network["bundle_id"]}
         if self.path == "/client/v1/session":
+            if self.header("X-Explorer-CSRF"):
+                self.collection_token(verify=True)
             return "application/json", json.dumps(session).encode()
         data = app.source.read(self.path)
         # A slow remote read must not survive revocation of the App session.
@@ -131,7 +169,7 @@ class App(BaseHTTPRequestHandler):
         except Exception as exc:
             fault = exc if isinstance(exc, Fault) else Fault("SERVICE_UNAVAILABLE", 503)
             status = fault.status
-            logging.warning("Read failed: code=%s status=%s elapsed_ms=%d", fault.code, status,
+            logging.warning("Request failed: code=%s status=%s elapsed_ms=%d", fault.code, status,
                             (time.monotonic() - started) * 1000)
             mime = "application/json"
             body = json.dumps({"error": {"code": fault.code, "retryable": status in (429, 502, 503)}}).encode()
@@ -190,8 +228,8 @@ class Server(ThreadingHTTPServer):
             self.slots.release()
 
 
-def create(address, policy, instance, verify, web):
-    """Expose only the built UI, a verified session and named reads."""
+def create(address, policy, instance, verify, web, data_dir=None):
+    """Expose the UI, verified session, named reads and private collection."""
     zone = policy["zone"]
     source = Source(policy)
     assets = {"/" + path.relative_to(web).as_posix(): (TYPES[path.suffix], path.read_bytes())
@@ -200,6 +238,8 @@ def create(address, policy, instance, verify, web):
     server = Server(address)
     server.assets = assets
     server.source = source
+    server.favorites = Favorites(data_dir, policy, instance)
+    server.secret = secrets.token_bytes(32)
     server.origin = policy["origin"]
     server.host = "usdbexplorer." + zone
     server.verify = verify
@@ -215,7 +255,7 @@ def main():
     policy = parse((ROOT / "policy.json").read_bytes())
     instance = runtime(env, policy)
     server = create(("0.0.0.0", int(env["BUCKYOS_SERVICE_PORT"])), policy, instance,
-                    VerifyHub(env["BUCKYOS_HOST_GATEWAY"]), ROOT / "web")
+                    VerifyHub(env["BUCKYOS_HOST_GATEWAY"]), ROOT / "web", env.get("BUCKYOS_DATA_DIR"))
     print("USDB Explorer Worker ready", flush=True)
     server.serve_forever()
 

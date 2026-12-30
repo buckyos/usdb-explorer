@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from urllib.parse import urlencode
 from unittest.mock import Mock, patch
@@ -21,12 +22,58 @@ from common.explorer_client import (
     CANDIDATES, PASSES, PINNED, LAST, LAST_PAGE, ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
     cookie, local_tls, running, source,
 )
+import favorites
 import main as worker
 
 PREFIX = source.PREFIX
 
 
 class PolicyTest(unittest.TestCase):
+    def test_collection_lifecycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def store(instance=INSTANCE, **changes):
+                return favorites.Favorites(directory, {**POLICY, **changes}, instance)
+
+            expiry = time.time() + 60
+            record = dict(kind="pass", id=PASS, label="我的矿工证", note="测试")
+            data = dict(version=1, items=[record], revision=0)
+            saved = store().access(expiry, data)
+            self.assertEqual(saved["revision"], 1)
+            self.assertEqual(store().access(expiry), saved)
+            for other in (store("other"), store(owner="bob"), store(zone_id="did:bns:other"),
+                          *(store(network={**NETWORK, k: "other"}) for k in ("bundle_id", "chain_id", "genesis_hash"))):
+                self.assertEqual(other.access(expiry)["items"], [])
+            with self.assertRaisesRegex(source.Fault, "FAVORITES_CONFLICT"):
+                store().access(expiry, data)
+            with self.assertRaisesRegex(source.Fault, "LOGIN_REQUIRED"):
+                store().access(0, saved)
+            with self.assertRaisesRegex(source.Fault, "FAVORITES_UNAVAILABLE"):
+                favorites.Favorites(None, POLICY, INSTANCE).access(expiry)
+            path, = Path(directory).glob("explorer-favorites/*.json")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            future = json.dumps(dict(saved, version=2))
+            path.write_text(future)
+            for replacement in (None, saved):
+                with self.assertRaisesRegex(source.Fault, "FAVORITES_INVALID_STORE"):
+                    store().access(expiry, replacement)
+                self.assertEqual(path.read_text(), future)
+            # Simulate a clean installation after the platform removes App data.
+            path.unlink()
+            self.assertEqual(store().access(expiry)["items"], [])
+
+    def test_private_schema(self):
+        item = dict(kind="address", id=ADDRESS, label="X", note="test")
+        valid = dict(version=1, revision=1, items=[item])
+        for invalid in (dict(valid, version=True), dict(valid, revision=-1), dict(valid, revision=1.0),
+                        dict(valid, token="x"), dict(valid, items=[item, item]),
+                        dict(valid, items=[dict(item, id=f"0x{i:040x}") for i in range(201)]),
+                        *(dict(valid, items=[dict(item, **changes)]) for changes in (
+                            dict(kind="pass"), dict(kind="pass", id="f"*64 + "i4294967296"),
+                            dict(id=ADDRESS.upper()), dict(id="invalid"), dict(note="a"*161),
+                            dict(label="a"*41), dict(label="bad\nlabel"), dict(extra="x")))):
+            with self.assertRaisesRegex(source.Fault, "INVALID_FAVORITES"):
+                favorites.decode(json.dumps(invalid).encode())
+
     def test_runtime(self):
         env = dict(BUCKYOS_ZONE_CONFIG=json.dumps(dict(zone_document=json.dumps(
             {"hostname": ZONE, "id": POLICY["zone_id"]}))), BUCKYOS_OWNER_USER_ID="alice",
@@ -288,22 +335,62 @@ class IntegrationTest(unittest.TestCase):
         (tmp / "index.html").write_text("Explorer")
         web = ROOT / "web/dist-buckyos"
         server = worker.create(("127.0.0.1", 0), {**POLICY, "origin": self.origin},
-                               INSTANCE, self.verify, web if web.is_dir() else tmp)
+                               INSTANCE, self.verify, web if web.is_dir() else tmp, tmp / "private")
+        (tmp / "private").mkdir()
         self.app = stack.enter_context(running(server))
         self.cookie = cookie()
 
-    def call(self, path="overview", method="GET", headers=None):
+    def call(self, path="overview", method="GET", headers=None, body=None):
         target = path if path.startswith("/") else PREFIX + path
         defaults = {"Host": HOST, "Cookie": worker.SESSION + self.cookie}
         conn = http.client.HTTPConnection(*self.app.server_address, timeout=5)
         try:
-            conn.request(method, target, headers={**defaults, **(headers or {})})
+            conn.request(method, target, body=body, headers={**defaults, **(headers or {})})
             response = conn.getresponse()
             self.assertIsNone(response.getheader("Set-Cookie"))
             self.assertEqual(response.getheader("Cache-Control"), "no-store")
             return response.status, json.loads(response.read())
         finally:
             conn.close()
+
+    def test_private_favorites(self):
+        status, response = self.call("favorites")
+        self.assertEqual(status, 200)
+        self.assertEqual(response["collection"], dict(version=1, revision=0, items=[]))
+        data = dict(response["collection"], items=[dict(kind="address", id=ADDRESS, label="private", note="")])
+        headers = {"Content-Type": "application/json", "Origin": "https://" + HOST, "X-Explorer-CSRF": response["csrf"]}
+
+        def put(expected, body=json.dumps(data), **changes):
+            status, result = self.call("favorites", "PUT", {**headers, **changes}, body)
+            self.assertEqual(status, expected, result)
+            return result
+
+        for changes in ({"Origin": ""}, {"Origin": "https://evil.example.test"}, {"Sec-Fetch-Site": "cross-site"},
+                        {"Cookie": worker.SESSION + cookie(sub="bob")}, {"Cookie": worker.SESSION + cookie(jti="other")},
+                        {"X-Explorer-CSRF": ""}, {"X-Explorer-CSRF": "x"}):
+            put(403, **changes)
+        put(400, **{"Content-Type": "text/plain"})
+        put(400, body='{"version":1,"version":1,"revision":0,"items":[]}')
+        put(400, **{"Content-Length": str(favorites.MAX_BYTES + 1)})
+        self.assertEqual(self.call("favorites?x=1", "PUT", headers)[0], 405)
+        self.assertEqual(self.call("overview", "PUT", headers)[0], 405)
+        self.verify.side_effect = [True, False]
+        put(401)
+        self.verify.side_effect = None
+        saved = put(200)["collection"]
+        self.assertEqual(saved, dict(data, revision=1))
+        put(409)
+        self.assertEqual(self.call("favorites")[1]["collection"], saved)
+        self.assertEqual(self.call("/client/v1/session", headers=headers)[0], 200)
+        self.app.secret = b"new process"
+        self.assertEqual(self.call("/client/v1/session", headers=headers)[0], 403)
+        put(403)
+        self.assertEqual(self.call("favorites")[1]["collection"], saved)
+        self.assertEqual(self.upstream.seen, [])
+        self.app.tokens = 24
+        self.app.favorites.root = None
+        self.assertEqual(self.call("favorites")[1]["error"]["code"], "FAVORITES_UNAVAILABLE")
+        self.assertEqual(self.call("overview")[0], 200)
 
     def test_authentication(self):
         self.assertEqual(self.call("/client/v1/session")[1]["source"], self.origin)
@@ -435,7 +522,7 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(policy["network"], NETWORK)
             self.assertEqual(policy["registry"], POLICY["registry"])
             self.assertFalse(list(root.rglob("*.key")))
-            for name in ("main.py", "source.py"):
+            for name in ("main.py", "source.py", "favorites.py"):
                 self.assertEqual((root / name).read_bytes(), (ROOT / "worker" / name).read_bytes())
             owner = policy["owner"]
             zone = json.dumps(dict(hostname=policy["zone"], id=policy["zone_id"]))
@@ -450,6 +537,27 @@ class IntegrationTest(unittest.TestCase):
                                              env=env, cwd=root, timeout=5, text=True)
             self.assertIn("Worker ready", output)
             self.assertGreater(int(output.splitlines()[-1]), 0)
+            # Two fresh packaged processes share only the platform data directory.
+            probe = """
+import main, time
+def run(server):
+    expiry = time.time() + 60
+    data = server.favorites.access(expiry)
+    print(data["revision"])
+    if data["revision"] == 0:
+        data["items"].append(dict(kind="address", id="0x"+"b"*40, label="Test", note=""))
+        server.favorites.access(expiry, data)
+    else:
+        assert data["items"][0]["label"] == "Test"
+main.Server.serve_forever = run
+main.main()
+"""
+            with tempfile.TemporaryDirectory() as directory:
+                env["BUCKYOS_DATA_DIR"] = directory
+                for revision in ("0", "1"):
+                    output = subprocess.check_output([sys.executable, "-B", "-S", "-c", probe],
+                                                     env=env, cwd=root, timeout=5, text=True)
+                    self.assertEqual(output.splitlines()[-1], revision)
 
     @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
     def test_desktop_and_web(self):
@@ -463,7 +571,8 @@ class IntegrationTest(unittest.TestCase):
                 browser.close()
 
     def review(self, browser, mode):
-        page = browser.new_page(viewport={"width": 538, "height": 346})
+        context = browser.new_context(viewport={"width": 538, "height": 346})
+        page = context.new_page()
         page.set_default_timeout(5000)
         errors = []
         requests = []
@@ -473,7 +582,8 @@ class IntegrationTest(unittest.TestCase):
 
         def proxy(route):
             request = route.request
-            self.assertEqual(request.method, "GET")
+            if request.method != "GET":
+                self.assertEqual((mode, request.method, request.url), ("app", "PUT", base + PREFIX + "favorites"))
             if request.url == f"https://desktop.{ZONE}/":
                 route.fulfill(content_type="text/html", body=f'<iframe width="538" height="346" src="{base}/"></iframe>')
                 return
@@ -484,7 +594,8 @@ class IntegrationTest(unittest.TestCase):
                 self.assertFalse(path.startswith("/api/"))
                 conn = http.client.HTTPConnection(*self.app.server_address, timeout=4)
                 try:
-                    conn.request("GET", path, headers={**request.all_headers(), "host": HOST})
+                    conn.request(request.method, path, body=request.post_data_buffer,
+                                 headers={**request.all_headers(), "host": HOST})
                     response = conn.getresponse()
                     route.fulfill(status=response.status, body=response.read(), headers=dict(response.getheaders()))
                 finally:
@@ -575,6 +686,8 @@ class IntegrationTest(unittest.TestCase):
         self.app.tokens = 24
         self.review_chain_lists(page, requests, mode, folder)
         self.app.tokens = 24
+        self.review_favorites(page, requests, mode, folder, proxy)
+        self.app.tokens = 24
         if mode == "app":
             page.goto(f"https://desktop.{ZONE}/")
             frame = page.frame_locator("iframe")
@@ -592,8 +705,135 @@ class IntegrationTest(unittest.TestCase):
             frame.get_by_text("BuckyOS 会话已失效，请从桌面重新登录后再试。", exact=True).wait_for()
             self.assertNotIn("154,516", frame.locator("body").inner_text())
             self.verify.return_value = True
-        page.close()
+        context.close()
         self.assertEqual(errors, [])
+
+    def review_favorites(self, page, requests, mode, folder, proxy):
+        def button(name):
+            return page.get_by_role("button", name=name, exact=True)
+
+        def edit(label, note):
+            page.get_by_label("标签（选填）").fill(label)
+            page.get_by_label("备注（选填）").fill(note)
+            button("保存").click()
+            page.get_by_role("dialog").wait_for(state="hidden")
+
+        root = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/"
+        page.goto(root + "address/" + ADDRESS)
+        button("收藏地址").click()
+        edit("测试钱包", "我的测试账户")
+        page.goto(root + "pass/" + PASS)
+        button("关注矿工证").click()
+        edit("第一张矿工证", "观察能量变化")
+        before = len(requests)
+        upstream = len(self.upstream.seen)
+        page.locator("nav").get_by_text("收藏", exact=True).click()
+        page.get_by_text("测试钱包", exact=True).wait_for()
+        page.reload()
+        page.get_by_text("观察能量变化", exact=True).wait_for()
+        self.assertEqual(page.url, root + "saved")
+        self.assertEqual(page.locator(".saved-list li").count(), 2)
+        for width in (1280, 921, 538, 421, 320):
+            page.set_viewport_size({"width": width, "height": 850})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder:
+                page.screenshot(path=str(Path(folder) / f"{mode}-saved-{width}.png"), full_page=True)
+        page.get_by_label("搜索收藏").fill("账户")
+        self.assertEqual(page.locator(".saved-list li").count(), 1)
+        button("编辑").click()
+        edit("奖励钱包", "我的测试账户")
+        page.get_by_label("搜索收藏").fill("")
+        page.locator(".saved-filters button").last.click()
+        self.assertEqual(page.locator(".saved-list li").count(), 1)
+        self.assertEqual(page.locator(".saved-list a").get_attribute("href"), "#/" + NETWORK["bundle_id"] + "/pass/" + PASS)
+        button("导出").click()
+        with page.expect_download() as download:
+            button("下载 JSON").click()
+        exported = json.loads(download.value.path().read_text())
+        self.assertEqual(exported.keys(), {"version", "revision", "items", "network"})
+        self.assertEqual(exported["network"]["genesis_hash"], NETWORK["genesis_hash"])
+        self.assertEqual([row["id"] for row in exported["items"]], [ADDRESS, PASS])
+        button("移除").click()
+        button("确认移除").click()
+        button("重置筛选").click()
+        button("添加收藏").click()
+        entry = page.get_by_label("USDB 地址或矿工证铭文 ID")
+        entry.fill("0x123")
+        button("保存").click()
+        page.get_by_text("请输入完整的 USDB 地址", exact=False).wait_for()
+        entry.fill(ADDRESS.upper())
+        button("保存").click()
+        page.get_by_text("此对象已收藏", exact=False).wait_for()
+        entry.fill(PASS)
+        edit("矿工证", "")
+        button("清空收藏").click()
+        button("取消").click()
+        self.assertEqual(page.locator(".saved-list li").count(), 2)
+        self.assertEqual(len(self.upstream.seen), upstream)
+        for path in requests[before:]:
+            if path.startswith(("/client/", "/api/")):
+                self.assertEqual((mode, path), ("app", PREFIX + "favorites"))
+        self.app.tokens = 24
+        page.get_by_text("奖励钱包", exact=True).click()
+        page.get_by_text("地址详情", exact=True).wait_for()
+        self.assertEqual(page.url, root + "address/" + ADDRESS)
+        button("收藏地址").click()
+        self.assertEqual(page.get_by_label("标签（选填）").input_value(), "奖励钱包")
+        button("取消").click()
+        page.locator("nav").get_by_text("收藏", exact=True).click()
+        self.app.tokens = 24
+        page.get_by_text("奖励钱包", exact=True).wait_for()
+        other = page.context.new_page()
+        other.set_default_timeout(5000)
+        other.route("**/*", proxy)
+        other.goto(root + "saved")
+        other.locator("li").filter(has_text="奖励钱包").get_by_text("编辑", exact=True).click()
+        other.get_by_label("备注（选填）").fill("新版备注")
+        other.get_by_role("button", name="保存", exact=True).click()
+        other.get_by_text("新版备注", exact=True).wait_for()
+        other.close()
+        button("清空收藏").click()
+        button("确认清空").click()
+        page.get_by_text("收藏已在其他窗口中更新", exact=False).wait_for()
+        button("重新载入").click()
+        page.get_by_text("新版备注", exact=True).wait_for()
+        if mode == "app":
+            page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+            page.get_by_text("收藏已隐藏", exact=False).wait_for()
+            self.assertNotIn("奖励钱包", page.locator("body").inner_text())
+            button("重新载入").click()
+        button("清空收藏").click()
+        if mode == "app":
+            self.verify.return_value = False
+            button("确认清空").click()
+            page.get_by_text("BuckyOS 会话已变化", exact=False).wait_for()
+            self.assertNotIn("奖励钱包", page.locator("body").inner_text())
+            self.verify.return_value = True
+            button("重新载入").click()
+            page.get_by_text("奖励钱包", exact=True).wait_for()
+            button("清空收藏").click()
+        button("确认清空").click()
+        page.get_by_text("还没有收藏", exact=True).wait_for()
+        page.reload()
+        page.get_by_text("还没有收藏", exact=True).wait_for()
+        if mode == "website":
+            page.evaluate("""() => new Promise((resolve, reject) => {
+              const open = indexedDB.open("usdb-explorer-favorites")
+              open.onsuccess = () => {
+                const tx = open.result.transaction("networks", "readwrite")
+                const store = tx.objectStore("networks")
+                const keys = store.getAllKeys()
+                keys.onsuccess = () => store.put({version: 2, revision: 9, items: []}, keys.result[0])
+                tx.oncomplete = () => { open.result.close(); resolve() }
+                tx.onabort = () => reject()
+              }
+            })""")
+            page.reload()
+            page.get_by_text("收藏格式异常", exact=False).wait_for()
+            self.assertEqual(button("添加收藏").count(), 0)
+            self.assertNotIn("/client/v1/", next((ROOT / "web/dist/assets").glob("*.js")).read_text())
+        else:
+            self.assertNotIn("indexedDB", next((ROOT / "web/dist-buckyos/assets").glob("*.js")).read_text())
 
     def review_chain_lists(self, page, requests, mode, folder):
         nav = page.locator("nav")
@@ -664,6 +904,7 @@ class IntegrationTest(unittest.TestCase):
         text("调用失败").wait_for()
         self.assertEqual(page.locator(".call-index").all_text_contents(), ["#3"])
         text("全部内部交易").click()
+        page.get_by_role("heading", name="内部交易", exact=True).wait_for()
         page.get_by_label("查询内部交易").fill(ADDRESS)
         page.get_by_label("查询内部交易").press("Enter")
         text("地址内部交易").wait_for()
@@ -756,6 +997,11 @@ class IntegrationTest(unittest.TestCase):
         page.get_by_text("9,876 bps", exact=True).wait_for()
         page.get_by_text(ADDRESS, exact=True).wait_for()
         inspect("pass")
+        historical_url = page.url
+        page.get_by_role("button", name="关注矿工证").click()
+        page.get_by_text("不保存历史快照", exact=False).wait_for()
+        page.get_by_role("button", name="取消").click()
+        self.assertEqual(page.url, historical_url)
         self.app.tokens = 24
         previous = sum("economics" in path for path in requests)
         nav.get_by_text("经济", exact=True).click()

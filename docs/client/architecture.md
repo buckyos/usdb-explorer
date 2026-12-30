@@ -10,13 +10,14 @@
 flowchart LR
   subgraph site["公开网站"]
     web["共享客户端 · 访客"] -->|同源 GET| ingress["现有 HTTPS 入口"]
+    web --> local["当前浏览器 · IndexedDB"]
     ingress --> gateway["Explorer Gateway"]
     legacy["现有 Blockscout 前端"] --> ingress
   end
   subgraph ood["BuckyOS · 单个 App"]
-    app["共享客户端 · Desktop"] -->|同源 GET| worker["Python Worker"]
+    app["共享客户端 · Desktop"] -->|同源查询与本地收藏| worker["Python Worker"]
     worker -->|应用实例与用户| hub["verify-hub"]
-    worker -.-> private["M3 按用户隔离的收藏"]
+    worker --> private["应用数据目录 · 所有者收藏"]
   end
   worker -->|经审核的 HTTPS 查询| ingress
   gateway --> indexed["Blockscout API 与索引库"]
@@ -25,7 +26,7 @@ flowchart LR
   gateway --> core["可选 Bitcoin Core 只读入口"]
 ```
 
-只有数据服务运营者需要维护链与索引。App 安装包包含本地页面和一个受限读取服务，不包含远端网页 iframe、链数据库或 USDBNode 管理服务。可在标准单容器模型验证，无需等待平台支持多容器。图中个人收藏为后续能力。
+只有数据服务运营者需要维护链与索引。App 安装包包含本地页面和一个受限读取服务，不包含远端网页 iframe、链数据库或 USDBNode 管理服务。可在标准单容器模型验证，无需等待平台支持多容器。
 
 ## 仓库与构建边界
 
@@ -34,7 +35,7 @@ flowchart LR
 | `frontend/`、`gateway/`、`explorer/` | 已有 Blockscout 前端、公共网关与部署工具，保持现有默认值、命令、卷和镜像锁 |
 | `docs/client/` | 当前产品基线、契约投影与离线原型，随源码评审 |
 | `web/` | M1 新增共享界面、领域类型、网站与 App 读取适配器，分别注入受信任的宿主能力 |
-| `worker/` | M2 新增 BuckyOS 入口、会话校验、固定读取操作、限额和权限隔离 |
+| `worker/` | BuckyOS 入口、会话校验、固定读取操作、限额、权限隔离和 M3.4 私有收藏 |
 | `deploy/standalone/`、`deploy/buckyos/` | 后续分别生成网站资源与 PIKG 清单、发布者信息、依赖清单和校验记录 |
 
 两种入口从同一份锁定依赖和源版本构建，模式由构建或可信宿主决定，客户端 URL 参数不能切换鉴权策略。现有 [Blockscout 前端及 overlay](../../frontend/README.md) 保留上游固定版本与许可。新 UI 以公开契约和独立设计为输入，不搬运上游组件。复用仓库中的 USDB 原标志，发包时单列资产来源和第三方声明。构建和测试不得安装或导入相邻的 USDBNode、USDB、BuckyOS checkout。
@@ -49,9 +50,9 @@ flowchart LR
 
 1. 参考 USDBNode 标准 Python 脚本 Worker 的交付模式。安装时提供本地静态资源及受控网络目录。启动、停止、升级或移除只影响 Explorer App。服务失联时仍可打开本地错误页。
 2. Worker 校验预期 Host、运行时 Zone、应用 DID、完整实例 ID 及当前会话。通过平台 verify-hub 确认访问主体，直连端口同样校验，不信任浏览器自报身份。M2 先验证实例所有者登录，拒绝未授权主体。登录与续期使用平台能力，失败时停止请求、撤下内容，禁止回落到公开访问。Desktop 嵌入需单测允许的父页面和会话传递。
-3. Worker 只实现[读取操作表](api.md)。浏览器不能传 URL、请求方法、任意路径、RPC 方法或透传报头。首期只连接随包审核的公开 HTTPS 来源。校验主机名、证书和端口，禁用重定向与环境代理。拒绝私人、回环、链路本地和保留目标，解析结果在建立实际连接时仍需符合策略。自建内网源若有需求，单独设计运维授权和目标限制。
+3. Worker 对远端只实现[读取操作表](api.md)。浏览器不能传 URL、请求方法、任意路径、RPC 方法或透传报头。首期只连接随包审核的公开 HTTPS 来源。校验主机名、证书和端口，禁用重定向与环境代理。拒绝私人、回环、链路本地和保留目标，解析结果在建立实际连接时仍需符合策略。自建内网源若有需求，单独设计运维授权和目标限制。
 4. 每次请求从零构造最小报头，绝不外传平台 Cookie、会话、用户标识、收藏、来源页或授权。只返回白名单 JSON 数据和受控错误，忽略上游 Cookie、重定向和可执行内容。限制响应体、并发、速率和耗时，日志只记录操作类型、来源 ID、状态和耗时。查询地址或哈希对提供数据的服务仍然可见。
-5. App 无需 USDBNode 邀请、节点授权、机密、Docker socket 或管理端口。M2 只读服务禁止所有远端写操作。后续个人收藏若持久化，使用独立本地接口、同源与请求防伪检查。目录按 Zone、App 实例和用户隔离，索引按网络身份分区，禁止全局搜索历史。
+5. App 无需 USDBNode 邀请、节点授权、机密、Docker socket 或管理端口。远端查询始终只读。M3.4 的[个人收藏](m2.md#个人收藏)使用独立 Worker 本地接口，要求同源与请求防伪检查。按 Zone、App 实例、所有者和网络身份分区，不持久化查询历史。
 
 ## 一致性与故障
 

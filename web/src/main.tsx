@@ -6,6 +6,7 @@ import { app, address, hash, height, identity, load, overview, passId, ReadError
 import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
 import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
 import {ChainLists, callsLink} from "./lists"
+import {Favorites, Follow} from "./favorites"
 import logo from "../../frontend/overlay/public/assets/usdb/logo.png"
 import illustration from "./blocks.svg"
 import "./style.css"
@@ -57,6 +58,10 @@ function useReader(route: string) {
   const [state, set] = useState<State>({route})
   const [attempt, reload] = useState(0)
   useEffect(() => {
+    if (route === "saved") {
+      set({route})
+      return
+    }
     const replay = /^(anchor|economics)\//.test(route)
     let cancel: AbortController | undefined
     let next: number, expiry: number, delay = 15000
@@ -272,6 +277,7 @@ function Details({item, view}: {item: Detail, view: Overview}) {
     </Panel>
   }
   if (item.kind === "address") return <Panel label="地址详情" extra={<a href={callsLink("address", item.id)}>查看地址内部交易 <ArrowRight/></a>}>
+    <Follow kind="address" id={item.id}/>
     <Info rows={[["地址", <CopyValue value={item.id}/>], ["索引余额", money(item.balance)]]}/>
   </Panel>
   return <Panel label="交易详情" extra={item.status}>
@@ -423,6 +429,8 @@ function Explorer() {
   const network = useRef<HTMLDialogElement>(null)
   const restore = useRef<number | null>(null)
   const {state, retry} = useReader(route)
+  const saved = route === "saved"
+  const [reload, refresh] = useState(0)
   useEffect(() => {
     let nextPage: {previous: true, rankOffset?: string, continuation?: Record<string, string | undefined>} | undefined
     const original = history.scrollRestoration
@@ -456,31 +464,34 @@ function Explorer() {
       window.removeEventListener("hashchange", change)
     }
   }, [])
-  useEffect(() => {
-    if (restore.current === null || (!state.data && !state.code)) return
+  function restorePosition() {
+    if (restore.current === null) return
     document.querySelector("main")?.focus({preventScroll: true})
     window.scrollTo(0, restore.current)
     restore.current = null
+  }
+  useEffect(() => {
+    if (state.data || state.code) restorePosition()
   }, [state])
   const section = route.split(/[/?]/)[0]
   const active = route.split("?")[0].endsWith("/internal-transactions") ? "internal-transactions" :
     ["anchor", "btc"].includes(section) ? "bitcoin" :
     ["pass", "history"].includes(section) ? "passes" :
     section === "address" ? "accounts" : section === "block" ? "blocks" : section === "transaction" ? "transactions" : section
-  const source = state.source ?? "等待连接"
+  const source = saved ? (app ? "当前应用的私有存储" : "当前浏览器") : state.source ?? "等待连接"
   return <>
     <header><div className="wrap bar">
       <a className="brand" href={prefix}><img width={34} height={34} src={logo} alt=""/>USDB Explorer</a>
       <Navigation active={active} key={route}/>
       <button className="network" onClick={() => network.current?.showModal()} aria-haspopup="dialog">
-        <b className={state.data ? "" : "paused"}/>USDB 测试网<ChevronDown/>
+        <b className={saved ? "local" : state.data ? "" : "paused"}/>USDB 测试网<ChevronDown/>
       </button>
     </div></header>
     <div className="wrap">
-      <aside><span>{app ? "BuckyOS App" : "公开网站"} · 只读</span>
+      <aside><span>{app ? "BuckyOS App" : "公开网站"} · {saved ? "个人收藏" : "只读"}</span>
         {route && <a href={prefix}>返回概览</a>}
-        <button onClick={retry}><RefreshCw/>刷新</button></aside>
-      <main tabIndex={-1}>{state.code ?
+        <button onClick={saved ? () => refresh(n => n+1) : retry}><RefreshCw/>刷新</button></aside>
+      <main tabIndex={-1}>{saved ? <Favorites key={reload} onReady={restorePosition}/> : state.code ?
         <>{route === "passes" && state.code === "NOT_FOUND" && <Lookup/>}
         <section role="alert" className="notice"><h1>暂时无法展示</h1>
           <p>{route === "passes" && state.code === "NOT_FOUND" ?

@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from "react"
-import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, Search, Zap} from "lucide-react"
+import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, Search, Star, Zap} from "lucide-react"
 import {bitcoinRef, hash, height, identity, passId, snapshotPath, type Candidates, type MinerPass, type Overview, type Page} from "./read"
 import {CopyValue, Panel, Info, Party, References, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
+import {Follow} from "./favorites"
 
 export function Navigation({active}: {active: string}) {
   const [open, toggle] = useState(false)
@@ -36,6 +37,7 @@ export function Navigation({active}: {active: string}) {
     <a href={prefix+"bitcoin"} aria-current={current("bitcoin")}><Bitcoin/>Bitcoin</a>
     <a href={prefix+"passes"} aria-current={current("passes")}>矿工证</a>
     <a href={prefix+"economics"} aria-current={current("economics")}>经济</a>
+    <a href={prefix+"saved"} aria-current={current("saved")}><Star/>收藏</a>
   </nav>
 }
 
@@ -129,6 +131,7 @@ export function PassPanel({pass, historical = false, pinned = false, indexed}: {
 }) {
   const {stats} = pass
   return <Panel label={historical ? "出块时的矿工证" : pinned ? "历史矿工证" : "当前矿工证"} extra={statuses[pass.status]}>
+    <Follow kind="pass" id={pass.id}/>
     <Info rows={[["铭文 ID", <CopyValue value={pass.id}/>], ["类型", pass.kind === "standard" ? "标准" : "协作"],
       ["BTC 区块高度", format(pass.height)], ["BTC 区块哈希", <CopyValue value={pass.btcHash}/>],
       ["铸造高度", format(pass.minted)], ["有效能量", format(pass.energy)]]}/>

@@ -22,6 +22,8 @@
 
 ## 操作面
 
+M3.4 的[个人收藏](m2.md#个人收藏)独立于下表。网站没有对应的服务端接口。App 只访问本地 Worker 的 `GET` 和 `PUT /client/v1/usdb-testnet-v1/favorites`，不经过远端网关。
+
 网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 只含 `source`、`network` 和 `expires_at`，保留原 `GET /client/v1/session` 供独立检查。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线。已有[实机记录](m1-4.md)覆盖部分接口，M3.3 新增的四项待读取真实测试网样本。
 
 | operation | 参数 | 上游路径与约束 | 页面 |

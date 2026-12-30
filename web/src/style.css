@@ -349,3 +349,78 @@ details > .copy-value { display: block; padding: 10px; max-height: 160px; overfl
   .call-path { gap: 4px }
   .native-list .copy-value { font-size: 12px }
 }
+
+/* Private collections */
+.network b.local { background: var(--muted) }
+nav a > .lucide-star { color: currentColor; width: 16px }
+.follow, .saved-bar, .saved-actions, .saved-filters, .saved-search, .saved-empty div {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px;
+}
+.follow { padding-bottom: 12px }
+.follow button, .saved-filters button { padding: 5px 12px; border-radius: 9px; background: var(--tint) }
+.saved-head.list-head { display: flex }
+.saved-head .primary { padding: 10px 16px }
+.saved-status { margin: 8px 0; color: var(--good) }
+.saved-bar { justify-content: space-between; padding: 16px 0 }
+.saved-filters { gap: 4px }
+.saved-filters button { color: var(--muted); background: transparent; font-weight: 550 }
+.saved-filters button[aria-pressed=true] { color: var(--accent); background: var(--tint) }
+.saved-filters span { font-size: 12px }
+.saved-search, .saved-dialog input {
+  padding: 9px 12px; border-radius: 10px; border: 1px solid #d0dcf7;
+}
+.saved-search { width: min(100%, 320px); color: var(--muted); flex-wrap: nowrap; gap: 9px }
+.saved-search:focus-within { border-color: var(--accent) }
+.saved-search input { font-size: 14px }
+.saved-empty { text-align: center; padding: 36px 0 50px; border-top: 1px solid var(--edge) }
+.saved-empty > svg { display: block; width: 34px; height: 34px; color: var(--accent); margin: 0 auto 12px }
+.saved-empty div { justify-content: center; margin-top: 20px }
+.saved-empty p { margin-top: 6px }
+.saved-list { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere }
+.saved-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 16px; align-items: center;
+  padding: 20px 0; border-top: 1px solid var(--edge) }
+.saved-list a { font-size: 16px; font-weight: 600; max-width: 100% }
+.saved-list p { margin-top: 5px }
+.saved-list code, .saved-dialog code { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
+.saved-list small { border-right: 1px solid var(--edge); padding-right: 16px }
+.saved-actions svg { width: 16px; height: 16px }
+.saved-actions button:last-child { color: #a23345 }
+.saved-actions button:disabled { opacity: .55; cursor: default }
+.saved-bottom { border-top: 1px solid var(--edge) }
+.saved-bottom small { max-width: 70% }
+.saved-dialog { overflow-wrap: anywhere }
+.saved-dialog code { background: var(--paper); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px }
+.saved-dialog label { display: block; margin-bottom: 12px }
+.saved-dialog input { margin-top: 6px; width: 100% }
+.saved-dialog small { margin-bottom: 12px }
+.saved-dialog .saved-actions { justify-content: flex-end; margin-top: 22px }
+.saved-dialog .primary:last-child { color: white }
+.saved-dialog .remove { background: #aa3146 }
+.saved-dialog [role=alert] { color: #aa3146 }
+@media (min-width: 921px) and (max-width: 1060px) {
+  .bar { gap: 2% }
+  nav a { padding-inline: 7px }
+}
+@media (max-width: 810px) {
+  .saved-list li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px }
+  .saved-list li > div:first-of-type { grid-column: 1 / -1 }
+  .saved-list .symbol { display: none }
+  .saved-list small { border: 0; padding: 0 }
+  .saved-bottom small, .saved-search { width: 100%; max-width: none }
+}
+@media (max-width: 550px) {
+  nav a > .lucide-star { display: none }
+  .saved-head.list-head { gap: 4px }
+  .saved-head h1 { font-size: 21px; gap: 7px }
+  .saved-head .primary { padding: 8px 10px; font-size: 13px }
+  .saved-filters { width: 100%; justify-content: space-between }
+  .saved-filters button { padding-inline: 7px; font-size: 13px }
+  .saved-list code { font-size: 12px }
+  .saved-list .saved-actions { gap: 12px }
+  .saved-dialog { padding-inline: 16px }
+}
+@media (max-width: 365px) {
+  nav { gap: 1px }
+  nav a, .nav-group button { padding-inline: 2px }
+  .saved-actions button { font-size: 13px }
+}

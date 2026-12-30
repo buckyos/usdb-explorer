@@ -1,0 +1,24 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-private-favorites",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 网站和 App 支持收藏 USDB 地址与关注矿工证",
+  "details": [
+    "可以添加标签和备注、筛选、移除、清空或导出当前网络的收藏。矿工证按铭文 ID 关注，打开详情时查询最新状态。",
+    "网站保存在当前浏览器，App 按 Zone、实例、所有者和网络隔离。两端独立保存，查看收藏列表不查询远端链服务。",
+    "存储不可用或格式不兼容时保留原数据。多个窗口编辑发生冲突时，需重新载入后再保存。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}
