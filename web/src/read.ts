@@ -57,8 +57,9 @@ async function get(url: string, signal: AbortSignal) {
   if (!response.ok) {
     const codes: Record<number, string> = {401:"LOGIN_REQUIRED", 403:"OWNER_REQUIRED", 404:"NOT_FOUND", 429:"RATE_LIMITED"}
     const code = codes[response.status]
-    if (code) throw new ReadError(code)
+    if (code && response.status !== 404) throw new ReadError(code)
     const error = await response.json().catch(() => null)
+    if (response.status === 404) throw new ReadError(error?.error?.code === "ANCHOR_NOT_FOUND" ? "ANCHOR_NOT_FOUND" : "NOT_FOUND")
     throw new ReadError(typeof error?.error?.code === "string" ? error.error.code : "SOURCE_UNAVAILABLE")
   }
   check(response.headers.get("Content-Type")?.includes("application/json"))
@@ -88,6 +89,7 @@ type Selection = {height: string, state: string}
 export const passId = (value: string) =>
   /^[0-9a-f]{64}i(0|[1-9]\d{0,9})$/.test(value) && BigInt(value.slice(65)) < 2n ** 32n
 const digest = /^[0-9a-f]{64}$/
+export const bitcoinRef = (ref: string) => digest.test(ref) || (height(ref) && BigInt(ref) < 2n ** 32n)
 const cursorFields: Record<Listing, string[]> = {
   blocks: ["block_number", "items_count"],
   transactions: ["block_number", "index", "items_count"],
@@ -178,7 +180,7 @@ export async function overview(signal: AbortSignal) {
     if (btc.btc_height !== null) committed = decimal(btc.btc_height, 32)
   }
   return {auth: session(data.client_session), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
-    stable, committed, state, updated: timestamp(data.updated_at)}
+    stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
 }
 export type Overview = Awaited<ReturnType<typeof overview>>
 
@@ -257,7 +259,7 @@ async function minerPass(id: string, signal: AbortSignal, expected?: ReturnType<
 }
 export type MinerPass = Awaited<ReturnType<typeof minerPass>>
 
-async function anchor(b: Block, signal: AbortSignal, indexReady: boolean) {
+async function anchor(b: Block, signal: AbortSignal, view: Overview) {
   if (b.height === "0") return null
   const data = await read("economics", signal, b.id)
   const report = object(data.economics)
@@ -270,13 +272,22 @@ async function anchor(b: Block, signal: AbortSignal, indexReady: boolean) {
   const id = text(s.pass_id, /^[0-9a-f]{64}i\d+$/)
   check(passId(id) && typeof s.btc_anchor_age_blocks === "number")
   const age = decimal(s.btc_anchor_age_blocks, 32)
+  const latest = view.anchors?.latest
+  const indexed = latest?.hash === b.id ? latest : null
+  if (indexed) {
+    check(indexed.n === b.height && indexed.parent === report.parent_hash && indexed.id === id &&
+      indexed.btc === ref.height && indexed.age === age && indexed.snapshot === ref.snapshot &&
+      indexed.state === ref.state, "STATE_CHANGED")
+  }
   const emission = decimal(amounts.emission_atoms, 256), fees = decimal(amounts.fees_atoms, 256)
   const miner = decimal(amounts.miner_fees_atoms, 256), dao = decimal(amounts.dao_fees_atoms, 256)
   check(emission === decimal(amounts.miner_emission_atoms, 256) && BigInt(fees) === BigInt(miner) + BigInt(dao))
   let profile: MinerPass | undefined, issue: string | undefined
   try {
-    check(indexReady, "INDEXER_NOT_READY")
-    profile = await minerPass(id, signal, ref)
+    check(view.state === "ready", "INDEXER_NOT_READY")
+    const pass = await minerPass(id, signal, ref)
+    if (indexed && view.anchors?.btcHash) check(pass.btcHash === view.anchors.btcHash, "STATE_CHANGED")
+    profile = pass
   } catch (error) {
     issue = codeOf(error)
     if (fatal(issue)) throw error
@@ -294,6 +305,7 @@ function fatal(code: string) {
 }
 
 export type Page = {
+  bitcoin?: BitcoinPage, events?: Events,
   blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean, next?: string, issue?: string,
   pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
 }
@@ -331,6 +343,8 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
     return {...blocks, ...txs, next: undefined}
   }
   const [kind, id, ...extra] = path.split("/")
+  if (kind === "btc" && id && !extra.length) return {bitcoin: await bitcoinPage(id, page, view, signal)}
+  if (kind === "history" && id && extra.length === 4) return {events: await eventPage(id, extra, page, signal)}
   if (kind === "pass" && id && !extra.length && !page) {
     check(view.state === "ready", "INDEXER_NOT_READY")
     return {pass: await minerPass(id, signal)}
@@ -361,7 +375,7 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
     const item = await detail("block", id, view, signal)
     check(item.kind === "block")
     try {
-      return {details: [item], anchor: await anchor(item, signal, view.state === "ready")}
+      return {details: [item], anchor: await anchor(item, signal, view)}
     } catch (error) {
       const issue = codeOf(error)
       if (fatal(issue)) throw error
@@ -375,3 +389,135 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
     await list(item.kind === "block" ? "block-transactions" : "address-transactions", view, signal, page, item)
   return {details: [item], ...activity}
 }
+
+
+function coverage(raw: unknown) {
+  const row = object(raw)
+  const through = decimal(row.through), head = decimal(row.head)
+  check(BigInt(through) <= BigInt(head))
+  return {through, head, hash: text(row.hash, hash)}
+}
+
+function indexedAnchor(raw: unknown) {
+  const row = object(raw)
+  const n = decimal(row.height), age = decimal(row.age, 32), btc = decimal(row.btc_height, 32)
+  const id = text(row.pass_id, /^[0-9a-f]{64}i\d+$/)
+  check(passId(id) && BigInt(n) > BigInt(age) && Number(age) <= 6650 && Number(btc) >= identity.btc_index_origin_height)
+  return {id, n, age, btc, hash: text(row.hash, hash), parent: text(row.parent_hash, hash),
+    snapshot: text(row.snapshot_id, digest), state: text(row.system_state_id, digest)}
+}
+
+function summary(raw: unknown, head: string, headHash: string) {
+  if (raw == null) return null
+  try {
+    const data = object(raw), status = text(data.status, /^(ready|backfilling)$/)
+    const limit = coverage(data.coverage)
+    check(BigInt(limit.through) <= BigInt(head) && (limit.through !== head || limit.hash === headHash))
+    const latest = limit.through !== "0" ? indexedAnchor(data.latest) : null
+    check(!latest || (latest.n === limit.through && latest.hash === limit.hash))
+    const recent: {btc: string, first: string, last: string}[] = []
+    if (data.recent !== undefined) {
+      check(latest && Array.isArray(data.recent) && data.recent.length > 0 && data.recent.length <= 6)
+      let through = BigInt(limit.through), previous = Number(latest.btc) + 1
+      for (const raw of data.recent) {
+        const span = object(raw), btc = decimal(span.btc_height, 32), first = decimal(span.first), last = decimal(span.last)
+        check(Number(btc) >= identity.btc_index_origin_height && Number(btc) < previous &&
+          BigInt(first) > 0n && BigInt(last) === through && BigInt(first) <= through && through - BigInt(first) <= 6650n)
+        recent.push({btc, first, last})
+        through = BigInt(first) - 1n
+        previous = Number(btc)
+      }
+      check(recent[0].btc === latest.btc && BigInt(latest.n) - BigInt(recent[0].first) === BigInt(latest.age))
+    }
+    let tip
+    if (data.tip != null) {
+      const t = object(data.tip)
+      check(t.chain === "main" && t.initialblockdownload === false && t.blocks === t.headers && t.blocks !== 0)
+      tip = {n: decimal(t.blocks, 32), hash: text(t.bestblockhash, digest)}
+    }
+    return {status, limit, latest, recent, tip, updated: timestamp(data.updated_at),
+      btcHash: data.bitcoin_hash == null ? null : text(data.bitcoin_hash, digest)}
+  } catch {
+    // An optional index failure must not hide the independently identified USDB chain.
+    return {status: "unavailable", latest: null, recent: [], tip: undefined, btcHash: null, limit: null, updated: null}
+  }
+}
+
+async function bitcoinPage(ref: string, page: string, view: Overview, signal: AbortSignal) {
+  check(bitcoinRef(ref) && (!page || digest.test(ref) && /^cursor=0x[0-9a-f]{64}\.[1-9][0-9]{0,18}$/.test(page)), "INVALID_QUERY")
+  const path = app ? `/client/v1/${identity.bundle_id}/bitcoin?ref=${ref}` : "/api/usdb/v1/bitcoin/blocks/" + ref
+  const data = await get(path + (page ? (app ? "&" : "?") + page : ""), signal)
+  check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
+  const n = decimal(data.btc_height, 32), id = text(data.bitcoin_hash, digest)
+  check(ref === id || ref === n, "STATE_CHANGED")
+  const limit = coverage(data.coverage)
+  check(limit.through !== view.head || limit.hash === view.headHash, "CHAIN_CONFLICT")
+  check(limit.through !== view.indexed || limit.hash === view.indexedHash, "CHAIN_CONFLICT")
+  const latest = view.anchors?.latest
+  if (latest?.btc === n && view.anchors?.btcHash) check(view.anchors.btcHash === id, "STATE_CHANGED")
+  let header
+  if (data.header != null) {
+    const h = object(data.header)
+    check(h.hash === id && decimal(h.height, 32) === n)
+    const time = decimal(h.time, 32), txs = decimal(h.nTx, 32), confirmations = decimal(h.confirmations, 32)
+    check(time !== "0" && txs !== "0" && confirmations !== "0")
+    header = {time: new Date(Number(time) * 1000).toISOString(), txs, confirmations,
+      previous: n === "0" ? null : text(h.previousblockhash, digest)}
+  }
+  const count = Number(decimal(data.references, 32))
+  check(count <= 6651 && Array.isArray(data.items) && data.items.length <= 25)
+  const first = optional(data.first), last = optional(data.last)
+  const items = data.items.map(indexedAnchor)
+  let next
+  if (count) {
+    check(first && last && BigInt(first) > 0n && BigInt(last) <= BigInt(limit.through) &&
+      BigInt(last) - BigInt(first) + 1n === BigInt(count))
+    const [end, before] = page.slice(7).split(".")
+    const top = page ? BigInt(before) - 1n : BigInt(last)
+    check(!page || (end === limit.hash && top < BigInt(last) && top >= BigInt(first)), "STATE_CHANGED")
+    check(items.length === Math.min(25, Number(top - BigInt(first) + 1n)))
+    for (const [i, b] of items.entries()) {
+      check(b.btc === n && BigInt(b.n) === top - BigInt(i) && BigInt(b.age) === BigInt(b.n) - BigInt(first))
+      check(b.n !== limit.through || b.hash === limit.hash, "CHAIN_CONFLICT")
+      if (b.n === latest?.n) {
+        check(b.hash === latest.hash && b.parent === latest.parent, "CHAIN_CONFLICT")
+        check(b.id === latest.id && b.btc === latest.btc && b.age === latest.age &&
+          b.state === latest.state && b.snapshot === latest.snapshot, "STATE_CHANGED")
+      }
+      check(!i || (items[i-1].parent === b.hash && b.state === items[0].state && b.snapshot === items[0].snapshot))
+    }
+    const tail = items[items.length-1].n
+    if (tail !== first) next = limit.hash + "." + tail
+  } else check(header && !page && !items.length && !first && !last)
+  check(data.next_cursor === next)
+  return {n, id, header, limit, count, first, last, items, next}
+}
+export type BitcoinPage = Awaited<ReturnType<typeof bitcoinPage>>
+
+async function eventPage(id: string, extra: string[], page: string, signal: AbortSignal) {
+  const [n, state, snapshot, btcHash] = extra
+  check(passId(id) && height(n) && BigInt(n) < 2n ** 32n && Number(n) >= identity.btc_index_origin_height &&
+    [state, snapshot, btcHash].every(x => digest.test(x)) && (!page || /^cursor=[1-9]\d{0,4}$/.test(page)), "INVALID_QUERY")
+  const path = app ? `/client/v1/${identity.bundle_id}/history?id=${id}&` : "/api/usdb/v1/passes/" + id + "/history?"
+  const data = await get(path + "height=" + n + "&state=" + state + (page ? "&" + page : ""), signal)
+  check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
+  check(data.pass_id === id && decimal(data.btc_height, 32) === n && data.system_state_id === state &&
+    data.snapshot_id === snapshot && data.bitcoin_hash === btcHash, "STATE_CHANGED")
+  const total = decimal(data.total), index = Number(page.slice(7))
+  check(Array.isArray(data.items) && data.items.length === Math.min(25, Number(BigInt(total) - 25n * BigInt(index))))
+  let prev = Number(n) + 1, prevId = 0n
+  const items = data.items.map(raw => {
+    const row = object(raw)
+    const h = decimal(row.block_height, 32), event = decimal(row.event_id, 63)
+    check(event !== "0" && Number(h) >= identity.btc_index_origin_height &&
+      (Number(h) < prev || (Number(h) === prev && BigInt(event) < prevId)))
+    prev = Number(h)
+    prevId = BigInt(event)
+    return {h, event, kind: text(row.event_type, /^(mint|invalid_mint|owner_transfer|state_update|satpoint_update)$/),
+      status: text(row.state, /^(active|dormant|consumed|burned|invalid)$/)}
+  })
+  const next = index < 99999 && (index+1)*25 < BigInt(total) ? String(index+1) : undefined
+  check(data.next_cursor === next)
+  return {id, n, total, items, next}
+}
+export type Events = Awaited<ReturnType<typeof eventPage>>

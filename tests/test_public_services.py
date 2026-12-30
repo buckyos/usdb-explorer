@@ -50,6 +50,8 @@ class PublicServicesTests(unittest.TestCase):
 
     def test_external_mode_has_no_node_or_nginx_dependency(self):
         doc = self.prepare()
+        self.assertNotIn("ANCHOR_DB", doc["services"]["gateway"]["environment"])
+        self.assertNotIn("anchor-data", doc["volumes"])
         self.assertEqual(set(doc["services"]), {"postgres", "redis", "frontend", "backend", "gateway"})
         self.assertTrue(doc["networks"]["database"]["internal"])
         self.assertFalse(any(n.get("external") for n in doc["networks"].values()))
@@ -59,6 +61,38 @@ class PublicServicesTests(unittest.TestCase):
             self.assertNotIn("ports", doc["services"][name])
         for forbidden in ("node.env", "usdb-indexer", "archive-data"):
             self.assertNotIn(forbidden, json.dumps(doc))
+
+    def test_private_anchor_volume_and_bitcoin_relay(self):
+        secret = self.root / "bitcoin.auth"
+        secret.write_text("reader:dummy-secret")
+        self.config["rpc"] = {"mode": "local-node"}
+        self.config["anchors"] = dict(enabled=True, bitcoin_url="http://127.0.0.1:8332", auth_file=str(secret))
+        doc = self.prepare()
+        gateway = doc["services"]["gateway"]
+        self.assertEqual(gateway["environment"]["BITCOIN_UPSTREAM"], "http://rpc-relay:8080/bitcoin")
+        self.assertEqual(gateway["environment"]["ANCHOR_DB"], "/data/anchors.sqlite")
+        self.assertIn("anchor-data:/data", gateway["volumes"])
+        self.assertIn(f"{secret}:/config/bitcoin.auth:ro", gateway["volumes"])
+        for name, service in doc["services"].items():
+            if name != "gateway":
+                self.assertNotIn(str(secret), json.dumps(service))
+        self.assertIn("http://127.0.0.1:8332/", (self.state / "rpc-host.conf").read_text())
+        self.assertNotIn("/bitcoin", (self.state / "nginx.conf").read_text())
+        for path in self.state.glob("*"):
+            if path.is_file():
+                self.assertNotIn(b"dummy-secret", path.read_bytes())
+
+    def test_anchor_options_and_disabled_core(self):
+        for invalid in (dict(enabled=True), dict(enabled="true"), dict(enabled=True, bitcoin_url="http://btc")):
+            self.config["anchors"] = invalid
+            self.save()
+            with self.assertRaises(ValueError):
+                CONFIG.load_config(self.input, KIT)
+        self.config["rpc"]["indexer_url"] = "http://indexer.internal:28020"
+        self.config["anchors"] = dict(enabled=True)
+        doc = self.prepare()
+        self.assertIn("anchor-data", doc["volumes"])
+        self.assertNotIn("BITCOIN_UPSTREAM", doc["services"]["gateway"]["environment"])
 
     def test_reset_network_rejects_v0_config_before_preparing_or_contacting_docker(self):
         self.config["network"] = "usdb-testnet-v0"

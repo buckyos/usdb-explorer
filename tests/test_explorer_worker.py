@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 from common.explorer_client import (
     ADDRESS, BLOCK, HASH, HEAD, HOST, INSTANCE, NETWORK, POLICY, ROOT, TX, ZONE,
     ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
+    ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
     cookie, local_tls, running, source,
 )
 import main as worker
@@ -114,6 +115,24 @@ class PolicyTest(unittest.TestCase):
                         {"explorer": {**HEAD["explorer"], "hash": TX}}):
             with self.assertRaises(source.Fault):
                 source.overview({**HEAD, **invalid}, NETWORK)
+
+    def test_reverse_bindings(self):
+        for path in ("bitcoin?ref=4294967296", "bitcoin?ref=10&cursor=x", "bitcoin?ref=" + HASH,
+                     "bitcoin?ref=" + BTC_HASH + "&height=8", "history?id=" + PASS,
+                     "history?id=" + PASS + "&height=100&state=" + "1"*64 + "&cursor=-1"):
+            with self.assertRaisesRegex(source.Fault, "INVALID_QUERY"):
+                source.request_path(PREFIX + path)
+        for invalid in (dict(references="2"), dict(first="1"), dict(next_cursor="1"),
+                        dict(header=dict(BTC_PAGE["header"], hash="2"*64)),
+                        dict(items=[dict(BTC_PAGE["items"][0], age=2)] + BTC_PAGE["items"][1:])):
+            with self.assertRaises(source.Fault):
+                source.bitcoin_page({**BTC_PAGE, **invalid}, BTC_HASH, BTC_API + BTC_HASH, NETWORK)
+        with self.assertRaises(source.Fault):
+            source.event_page(dict(EVENT_PAGE, items=list(reversed(EVENT_PAGE["items"]))), PASS, EVENTS, NETWORK)
+        wrong = dict(ANCHORS, latest=dict(ANCHORS["latest"], hash=TX))
+        result = source.overview(dict(HEAD, anchors=wrong), NETWORK)
+        self.assertEqual(result["anchors"]["status"], "unavailable")
+        self.assertEqual(result["chain"], HEAD["chain"])
 
     def test_empty_pending_failed_and_created(self):
         pending = source.record("transaction", dict(TRANSFER, block_number=None, timestamp=None,
@@ -242,6 +261,19 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(self.call("block-transactions?ref=" + HASH)[0], 502)
         self.upstream.data["/api/v2/transactions/" + TX] = "html"
         self.assertEqual(self.call("transaction?hash=" + TX)[0], 502)
+
+    def test_bitcoin_and_pass_history(self):
+        self.upstream.data["/api/usdb/v1/overview"] = dict(HEAD, anchors=ANCHORS)
+        self.assertEqual(self.call()[1]["anchors"], ANCHORS)
+        self.assertEqual(self.call("bitcoin?ref=967957"), (200, BTC_PAGE))
+        path = "bitcoin?ref=" + BTC_HASH + "&cursor=" + BTC_PAGE["next_cursor"]
+        status, data = self.call(path)
+        self.assertEqual((status, len(data["items"])), (200, 2))
+        self.assertNotIn("next_cursor", data)
+        history = "history?id=" + PASS + "&" + EVENTS.split("?")[1]
+        self.assertEqual(self.call(history), (200, EVENT_PAGE))
+        self.upstream.data[EVENTS] = dict(EVENT_PAGE, system_state_id="9"*64)
+        self.assertEqual(self.call(history)[0], 409)
 
     def test_denied_routes(self):
         for path in ("/rpc", "/api/faucet/v1/claims", "/policy.json", "/main.py", "/../policy.json",
@@ -405,6 +437,8 @@ class IntegrationTest(unittest.TestCase):
         self.app.tokens = 24
         self.review_edge_cases(page, requests)
         self.app.tokens = 24
+        self.review_dual_chain(page, requests, mode, folder)
+        self.app.tokens = 24
         if mode == "app":
             page.goto(f"https://desktop.{ZONE}/")
             frame = page.frame_locator("iframe")
@@ -424,6 +458,60 @@ class IntegrationTest(unittest.TestCase):
             self.verify.return_value = True
         page.close()
         self.assertEqual(errors, [])
+
+    def review_dual_chain(self, page, requests, mode, folder):
+        origin = page.url.split("#")[0]
+        overview = "/api/usdb/v1/overview"
+        self.upstream.data[overview] = dict(HEAD, anchors=ANCHORS)
+        page.set_viewport_size({"width": 1280, "height": 900})
+        start = len(requests)
+        page.goto(origin + "#/" + NETWORK["bundle_id"] + "/")
+        page.get_by_text("#967,967", exact=True).wait_for()
+        page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
+        self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests[start:]), 3, requests[start:])
+        if folder:
+            page.screenshot(path=str(Path(folder) / f"{mode}-overview.png"), full_page=True)
+        page.locator("nav").get_by_text("Bitcoin", exact=True).click()
+        page.get_by_text("BTC 查引用", exact=True).wait_for()
+        page.get_by_text("最近引用的 BTC 高度", exact=True).wait_for()
+        if folder:
+            page.screenshot(path=str(Path(folder) / f"{mode}-bitcoin.png"), full_page=True)
+        page.locator("input").fill("967957")
+        page.locator("input").press("Enter")
+        page.get_by_text("27 个区块", exact=True).wait_for()
+        page.get_by_text("1,601", exact=True).wait_for()
+        self.assertTrue(page.url.endswith("/btc/" + BTC_HASH))
+        for width in (1280, 538, 320):
+            page.set_viewport_size({"width": width, "height": 940})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder:
+                page.screenshot(path=str(Path(folder) / f"{mode}-reverse-{width}.png"))
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("首次使用", exact=True).wait_for()
+        self.assertIn(BTC_HASH, page.url)
+        page.get_by_text("上一页", exact=True).click()
+        page.get_by_text("连续复用 26 块", exact=True).wait_for()
+        self.assertFalse(any("economics" in p for p in requests[start:]))
+        self.app.tokens = 24
+        self.upstream.data[ECONOMICS] = dict(schema_version=source.SCHEMA,
+            economics=dict(REPORT, selector=dict(REPORT["selector"], btc_anchor_age_blocks=2)))
+        page.get_by_text("核对本块锚点", exact=True).first.click()
+        page.get_by_text("历史状态不匹配", exact=False).wait_for()
+        self.assertNotIn("矿工证历史事件", page.locator("body").inner_text())
+        self.upstream.data[ECONOMICS] = dict(schema_version=source.SCHEMA, economics=REPORT)
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("矿工证历史事件", exact=True).click()
+        page.get_by_text("所有权转移", exact=True).wait_for()
+        page.get_by_text("铸造", exact=True).wait_for()
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        if folder:
+            page.screenshot(path=str(Path(folder) / f"{mode}-history.png"), full_page=True)
+        self.upstream.data[EVENTS] = dict(EVENT_PAGE, snapshot_id="0"*64)
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("历史状态不匹配", exact=False).wait_for()
+        self.assertNotIn("所有权转移", page.locator("body").inner_text())
+        self.upstream.data[EVENTS] = EVENT_PAGE
+        self.upstream.data[overview] = HEAD
 
     def review_edge_cases(self, page, requests):
         root = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/"

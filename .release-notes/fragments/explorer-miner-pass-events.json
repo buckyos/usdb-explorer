@@ -1,0 +1,24 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-miner-pass-events",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "gateway",
+    "testing",
+    "documentation"
+  ],
+  "summary": "从历史矿工证查看截至该快照的 Bitcoin 事件",
+  "details": [
+    "启用关联索引后，网站和 App 可按 BTC 高度与事件 ID 倒序查看矿工证的创建、转移和状态变化。仅展示事件 ID、高度、类型和状态。",
+    "网关在读取前后核对历史状态和上游重组计数。计数不可用时暂停查询，状态变化时需返回矿工证重新打开。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

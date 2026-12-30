@@ -1,8 +1,8 @@
-# 客户端读取契约 v1 · M1.1 与 M1.2
+# 客户端读取契约 v1 · M1.1 至 M1.3
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-网站和 [BuckyOS 开发版](m2.md)共用十项读取操作。四种列表已经支持分页。单块经济报告和历史矿工证通过[双链锚点页](dual-chain.md)按需读取。下表中标为 M3 的三项操作尚未开放。
+网站和 [BuckyOS 开发版](m2.md)共用十二项读取操作。区块、交易、块内交易、地址活动、Bitcoin 引用和矿工证事件均可分页。单块经济报告和历史矿工证通过[双链锚点页](dual-chain.md)按需读取。下表中标为 M3 的三项操作尚未开放。
 
 ## 数据源与网络
 
@@ -41,6 +41,17 @@
 | `economics` | `ref` | `/api/usdb/v1/blocks/{ref}/economics` | 绑定区块的经济报告 |
 
 参数按操作独立校验。`block` 的 `ref` 允许规范无符号十进制 uint64 区块高度或小写 `0x` 加 64 位十六进制哈希。`block-transactions` 和 `economics` 只允许区块哈希。`address` 为 `0x` 加 40 位十六进制。`id` 为小写 64 位十六进制、`i` 和规范十进制 uint32 序号。十进制除零本身不得有前导零。按参数编码，禁止拼接原始查询串或服务返回的 URL。查询当前矿工证仅传 `id`，历史查询必须同时指定 `height` 和 `state`，分别为 uint32 BTC 高度及不带 `0x` 的 64 位小写系统状态 ID。客户端还须把返回的快照 ID 与所选区块核对。
+
+### 双链查询与续页
+
+[关联索引](anchor-index.md)提供以下两项扩展。未启用时概览没有 `anchors`，新版客户端仍提供原有 USDB 查询。已启用时概览包含索引状态、统计截止检查点、最近 selector、最近六组高度范围。可用时另有已核对的 BTC 哈希和 Bitcoin Core 链头。
+
+| operation | 参数 | 上游路径 | 页面 |
+| --- | --- | --- | --- |
+| `bitcoin` | `ref`，可选 `cursor` | `/api/usdb/v1/bitcoin/blocks/{ref}` | BTC 区块与 USDB 引用 |
+| `history` | `id,height,state`，可选 `cursor` | `/api/usdb/v1/passes/{id}/history` | 矿工证事件 |
+
+BTC 首次定位使用 uint32 高度或无前缀的 64 位小写哈希，续页仅用哈希。游标为完整 USDB 检查点哈希、点号和上一页末行的 USDB 高度。事件页沿用矿工证的高度、系统状态、快照和 BTC 哈希，前两者传入查询，后两者在客户端验证。事件游标为最多五位的十进制页号。每页最多 25 行。禁止混用两种游标。状态冲突后清空该页并从第一页重新核对。
 
 ### Blockscout 续页
 

@@ -46,7 +46,7 @@ PASS = "f" * 64 + "i0"
 STATE = dict(btc_height=967957, snapshot_id="1" * 64, system_state_id="2" * 64, activation_registry_id=REGISTRY)
 BTC_HASH = "0" * 19 + "123456789" * 5
 REPORT = dict(schema_version="usdb-block-economics:v1", status="verified", block_number="154516",
-              block_hash=HASH, parent_hash=PARENT, selector=dict(STATE, pass_id=PASS, btc_anchor_age_blocks=2),
+              block_hash=HASH, parent_hash=PARENT, selector=dict(STATE, pass_id=PASS, btc_anchor_age_blocks=26),
               versions=dict(btcAnchorPolicyVersion=1),
               amounts=dict(emission_atoms="1000000000000001", miner_emission_atoms="1000000000000001",
                            fees_atoms="21000000000000", miner_fees_atoms="16800000000000", dao_fees_atoms="4200000000000"))
@@ -61,12 +61,41 @@ BLOCK_CURSOR = dict(block_number=154516, items_count=1)
 TX_CURSOR = dict(block_number=154516, index=0, items_count=1)
 ADDRESS_CURSOR = dict(TX_CURSOR, hash=TX, inserted_at=TIME, value=TRANSFER["value"], fee=TRANSFER["fee"]["value"])
 
+BTC_TIP = "0" * 19 + "543216789" * 5
+BRANCH = [HASH, PARENT] + ["0x" + format(i, "064x") for i in range(2, 28)]
+ANCHOR_ROWS = [dict(height=str(154516-i), hash=BRANCH[i],
+                    parent_hash=BRANCH[i+1], age=26-i, btc_height=STATE["btc_height"],
+                    pass_id=PASS, snapshot_id=STATE["snapshot_id"], system_state_id=STATE["system_state_id"])
+               for i in range(27)]
+LIMIT = dict(through="154516", hash=HASH, head="154516")
+ANCHORS = dict(status="ready", coverage=LIMIT, latest=ANCHOR_ROWS[0], bitcoin_hash=BTC_HASH, updated_at=TIME,
+               recent=[dict(btc_height=967957, first="154490", last="154516"),
+                       dict(btc_height=967956, first="154421", last="154489"),
+                       dict(btc_height=967954, first="154396", last="154420")],
+               tip=dict(blocks=967967, headers=967967, bestblockhash=BTC_TIP, chain="main", initialblockdownload=False))
+BTC_API = "/api/usdb/v1/bitcoin/blocks/"
+BTC_PAGE = dict(schema_version=source.SCHEMA, btc_height=967957, bitcoin_hash=BTC_HASH,
+                coverage=LIMIT, references="27", first="154490", last="154516", items=ANCHOR_ROWS[:25],
+                next_cursor=HASH + ".154492", header=dict(hash=BTC_HASH, height=967957, time=1798592500,
+                previousblockhash="0"*19+"765432189"*5, nTx=1601, confirmations=11))
+EVENTS = "/api/usdb/v1/passes/" + PASS + "/history?" + HISTORY.split("?")[1]
+EVENT_PAGE = dict(schema_version=source.SCHEMA, pass_id=PASS, total="2", btc_height=967957,
+                  system_state_id=STATE["system_state_id"], snapshot_id=STATE["snapshot_id"], bitcoin_hash=BTC_HASH,
+                  items=[dict(event_id="9007199254740993", block_height=966402, event_type="owner_transfer", state="active"),
+                         dict(event_id="42", block_height=964120, event_type="mint", state="active")])
+
 
 def records():
     return {
+        BTC_API + "967957": BTC_PAGE,
+        BTC_API + BTC_HASH: BTC_PAGE,
+        BTC_API + BTC_HASH + "?cursor=" + BTC_PAGE["next_cursor"]: {
+            **{k: v for k, v in BTC_PAGE.items() if k != "next_cursor"}, "items": ANCHOR_ROWS[25:]},
+        EVENTS: EVENT_PAGE,
         "/api/usdb/v1/overview": HEAD,
         "/api/v2/blocks?type=block": {"items": [BLOCK], "next_page_params": BLOCK_CURSOR},
-        "/api/v2/blocks?type=block&" + urlencode(BLOCK_CURSOR): {"items": [dict(BLOCK, hash=PARENT, height=154515)]},
+        "/api/v2/blocks?type=block&" + urlencode(BLOCK_CURSOR): {
+            "items": [dict(BLOCK, hash=PARENT, parent_hash=BRANCH[2], height=154515)]},
         "/api/v2/transactions?filter=validated": {"items": [TRANSFER], "next_page_params": TX_CURSOR},
         "/api/v2/transactions?filter=validated&" + urlencode(TX_CURSOR): {"items": []},
         "/api/v2/blocks/" + HASH + "/transactions": {"items": [TRANSFER]},

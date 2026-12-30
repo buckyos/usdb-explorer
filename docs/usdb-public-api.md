@@ -17,8 +17,12 @@ See [Faucet API](faucet-api.md) and [operator handbook](handbook/faucet.md).
 | `/passes` | optional `height`, `state`, `cursor` | Active Standard candidates, total, exact external state, next cursor |
 | `/passes/{inscription_id}` | optional `height`, `state` | Pass profile and inscription relations from one external state |
 | `/blocks/{ref}/economics` | none | Validated economics report for a canonical USDB block |
+| `/bitcoin/blocks/{ref}` | optional `cursor` | Bitcoin block, USDB reference count, covered range and up to 25 canonical USDB blocks |
+| `/passes/{inscription_id}/history` | required `height,state`, optional `cursor` | Pinned lifecycle events ordered by descending BTC height and event ID |
 
-Block references are canonical decimal uint64 heights or lowercase `0x` hashes
+The [optional anchor index](client/anchor-index.md) adds `overview.anchors` and the last two routes. A missing summary means the extension is disabled or unavailable on that gateway version. A configured Bitcoin Core supplies the optional mainnet tip and block headers. Without Core, search is limited to historically matched bindings. Missing evidence never means zero references. Bitcoin references use uint32 heights or 64 lowercase hex digits without a prefix. Follow `next_cursor` using the returned `bitcoin_hash`. Its coverage ends at the pinned USDB hash. Pass events require the original height and system state on every page. Check the returned snapshot and Bitcoin hash against the selected profile. Discard the page on `STATE_CHANGED`.
+
+USDB block references are canonical decimal uint64 heights or lowercase `0x` hashes
 with 64 hex digits. The `economics` object uses `usdb-block-economics:v1`.
 For `verified` blocks, bind the report to the displayed `block_hash` and
 `block_number`. The report contains the selected pass and BTC state in

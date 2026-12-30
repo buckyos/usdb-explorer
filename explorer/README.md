@@ -444,6 +444,10 @@ python3 explorer/package_release.py --version 0.2.0 \
 未提交的开发包标记 `source_dirty`，不能通过发布校验。所有第三方镜像仍沿用迁移前的
 私有兼容性预览基线；拆仓不改变已完成或未完成的 archive、reorg、钱包及镜像验收。
 
+## 可选双链索引
+
+[配置和验收说明](../docs/client/anchor-index.md)介绍测试网 Gateway 的增量索引、回填、双链反查和 Bitcoin Core 读取。默认不开启，继续使用现有公开 API 入口。基础模式需要私有 Indexer，读取 BTC 链头与普通 BTC 区块头需额外接入独立的 Bitcoin Core。
+
 ## USDB 网络概览与矿工证
 
 本分支新增 `/usdb` 与 `/usdb/passes`。同机模式默认通过私有通道访问索引器 `127.0.0.1:28020`；

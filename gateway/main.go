@@ -188,6 +188,7 @@ type bucket struct {
 	updated time.Time
 }
 type gateway struct {
+	anchors                    *anchorIndex
 	broadcast                  *gateway
 	indexer                    *gateway
 	catalog                    networkCatalog
@@ -463,6 +464,25 @@ func main() {
 	s := &http.Server{Addr: ":8080", Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if database := os.Getenv("ANCHOR_DB"); database != "" {
+		if g.indexer == nil || g.catalog.Bundle != "usdb-testnet-v1" || g.catalog.BTCNetwork != "btc-mainnet" {
+			log.Fatal("Anchor index requires testnet-v1 and a private Indexer")
+		}
+		var core *bitcoinSource
+		if endpoint := os.Getenv("BITCOIN_UPSTREAM"); endpoint != "" {
+			core, err = newBitcoinSource(endpoint, "/config/bitcoin.auth")
+			if err != nil {
+				log.Fatal("Invalid Bitcoin read endpoint or credential file")
+			}
+		}
+		g.anchors, err = openAnchors(database, g.catalog, core)
+		if err != nil {
+			log.Fatal("Cannot open the anchor index for this network")
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); g.anchors.run(ctx, g) }()
+		defer func() { stop(); <-done; g.anchors.db.Close() }()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)

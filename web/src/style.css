@@ -191,3 +191,19 @@ details > .copy-value { display: block; padding: 10px; max-height: 160px; overfl
   nav { justify-content: space-around; gap: 4px }
   .neighbors { font-size: 12px }
 }
+
+.switch, .pair, .index-card { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.switch { margin-bottom: 12px; gap: 4px }
+.switch button { padding: 5px 12px; font-size: 13px; color: #844709; border-radius: 8px }
+.switch button[aria-pressed="true"] { background: white; box-shadow: 0 0 0 1px #ebcd9c }
+.index-card { justify-content: space-between; margin-top: 16px; padding: 16px 24px; font-weight: 600 }
+.index-card small { font-weight: 400; margin-bottom: 4px }
+.index-card > div:first-child a, .pair a:first-child, .pair span { color: #93500b }
+.pair svg { color: var(--muted) }
+.coverage { padding: 8px 0 14px }
+@media (max-width: 690px) {
+  .index-card { padding: 12px; gap: 14px; font-size: 13px }
+  .index-card > div:nth-child(2) { order: 3; width: 100% }
+  .pair { gap: 6px }
+  .switch button { padding-inline: 8px }
+}

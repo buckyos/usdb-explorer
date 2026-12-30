@@ -1,0 +1,28 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-dual-chain-index",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "gateway",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "网站和独立 App 可按 Bitcoin 区块反查 USDB 引用，查看回填进度和最近锚点",
+  "details": [
+    "网关可选启用独立持久卷，按规范链回填并在分叉后回滚。反查显示已覆盖范围、引用数、首末区块及每页最多 25 条引用。原分支失效后需重新查询。",
+    "私有 Indexer 用于核对历史状态。另接同步完成的 Bitcoin Core 后，可显示 BTC 链头、区块时间、确认数和交易数。历史缺失或哈希冲突时暂停相关查询，不把缺失视为零引用。",
+    "旧配置默认不开启，网站和 App 仍可使用单块查询。新版客户端无需在用户设备部署节点。"
+  ],
+  "operator_actions": [
+    "如需启用，请在已配置私有 Indexer 的测试网网关上设置 anchors.enabled，按部署文档执行 down、prepare --replace、up，并通过 overview 检查回填进度。接入 Bitcoin Core 还需提供专用只读凭据文件。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

@@ -115,6 +115,7 @@ func (g *gateway) readRPCValue(ctx context.Context, method string, params any, t
 }
 
 type indexerReadiness struct {
+	Epoch          *uint64 `json:"upstream_reorg_epoch"`
 	Service        string  `json:"service"`
 	QueryReady     bool    `json:"query_ready"`
 	ConsensusReady bool    `json:"consensus_ready"`
@@ -298,7 +299,7 @@ func parsePublicQuery(r *http.Request) (url.Values, error) {
 				return nil, &publicFailure{400, "INVALID_QUERY"}
 			}
 		case "cursor":
-			if len(values[0]) > 4096 || q.Get("height") == "" || q.Get("state") == "" {
+			if len(values[0]) > 4096 || (!strings.HasPrefix(r.URL.Path, "/api/usdb/v1/bitcoin/blocks/") && (q.Get("height") == "" || q.Get("state") == "")) {
 				return nil, &publicFailure{400, "INVALID_QUERY"}
 			}
 		default:
@@ -317,18 +318,23 @@ func (g *gateway) usdb(w http.ResponseWriter, r *http.Request) {
 		publicError(w, &publicFailure{400, "INVALID_QUERY"})
 		return
 	}
+	resource := strings.TrimPrefix(r.URL.Path, "/api/usdb/v1/")
 	q, err := parsePublicQuery(r)
 	if err != nil {
 		publicError(w, err)
 		return
 	}
-	resource := strings.TrimPrefix(r.URL.Path, "/api/usdb/v1/")
+	kind, ref, anchor, err := anchorRequest(resource, q)
+	if err != nil {
+		publicError(w, err)
+		return
+	}
 	blockRef, economics := economicsResource(resource)
-	if !economics && resource != "overview" && resource != "passes" && !(strings.HasPrefix(resource, "passes/") && validPassID(strings.TrimPrefix(resource, "passes/"))) {
+	if !anchor && !economics && resource != "overview" && resource != "passes" && !(strings.HasPrefix(resource, "passes/") && validPassID(strings.TrimPrefix(resource, "passes/"))) {
 		publicError(w, &publicFailure{404, "NOT_FOUND"})
 		return
 	}
-	if ((resource == "overview" || economics) && len(q) != 0) || (resource != "passes" && q.Get("cursor") != "") {
+	if ((resource == "overview" || economics) && len(q) != 0) || (!anchor && resource != "passes" && q.Get("cursor") != "") {
 		publicError(w, &publicFailure{400, "INVALID_QUERY"})
 		return
 	}
@@ -348,6 +354,15 @@ func (g *gateway) usdb(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if !g.catalog.valid(g) || !g.identity(ctx, false) {
 		publicError(w, &publicFailure{503, "CHAIN_IDENTITY_UNAVAILABLE"})
+		return
+	}
+	if anchor {
+		value, err := g.anchorRead(ctx, kind, ref, q)
+		if err != nil {
+			publicError(w, err)
+			return
+		}
+		publicJSON(w, 200, value)
 		return
 	}
 	if economics {
@@ -542,10 +557,18 @@ func (g *gateway) overview(ctx context.Context) (any, error) {
 			}
 		}
 	}
-	return map[string]any{"schema_version": publicSchema, "updated_at": time.Now().UTC().Format(time.RFC3339),
+	result := map[string]any{"schema_version": publicSchema, "updated_at": time.Now().UTC().Format(time.RFC3339),
 		"network": map[string]any{"name": wallet.ChainName, "chain_id": strconv.FormatUint(g.catalog.ChainID, 10), "chain_id_hex": g.chainID,
 			"genesis_hash": g.genesis, "bundle_id": g.catalog.Bundle, "btc_network": g.catalog.BTCNetwork, "btc_index_origin_height": g.catalog.BTCOrigin,
 			"rpc_urls": wallet.RPC, "explorer_urls": wallet.Explorer, "icon_urls": wallet.Icons, "native_currency": wallet.Currency, "sourcedao_url": g.sourcedaoURL},
 		"chain":    map[string]any{"height": strconv.FormatUint(height, 10), "hash": head.Hash, "timestamp": strconv.FormatUint(timestamp, 10)},
-		"explorer": indexed, "indexer": indexer}, nil
+		"explorer": indexed, "indexer": indexer}
+	if g.anchors != nil {
+		s := g.anchors.snapshot()
+		if c := s.Coverage; c != nil && (c.Through > height || c.Through == height && c.Hash != head.Hash) {
+			s = anchorSummary{Status: "rechecking", Updated: s.Updated}
+		}
+		result["anchors"] = s
+	}
+	return result, nil
 }

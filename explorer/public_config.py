@@ -95,7 +95,7 @@ def ipv6_binding(value, exposure):
 def load_config(path, kit):
     """Normalize one private configuration without reading a node installation."""
     value = read_json(path)
-    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url"})
+    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors"})
     if value.get("sourcedao_url"):
         endpoint(value["sourcedao_url"], origin=True)
         value["sourcedao_url"] = value["sourcedao_url"].rstrip("/")
@@ -137,6 +137,26 @@ def load_config(path, kit):
         indexer = endpoint(rpc["indexer_url"])
         if rpc["mode"] == "local-node" and (indexer.scheme != "http" or indexer.hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("local-node indexer_url must use an HTTP loopback endpoint")
+    if "anchors" in value:
+        anchors = value["anchors"]
+        fields(anchors, {"enabled"}, {"bitcoin_url", "auth_file"})
+        if type(anchors["enabled"]) is not bool:
+            raise ValueError("anchors.enabled must be a boolean")
+        if anchors["enabled"] and (not rpc.get("indexer_url") or value["network"] != "usdb-testnet-v1"):
+            raise ValueError("anchors require testnet-v1 and a private indexer_url")
+        if "bitcoin_url" in anchors or "auth_file" in anchors:
+            if not anchors["enabled"] or not isinstance(anchors.get("auth_file"), str):
+                raise ValueError("Bitcoin access requires enabled anchors and an auth_file")
+            btc = endpoint(anchors.get("bitcoin_url"), origin=True)
+            if rpc["mode"] == "local-node":
+                if btc.scheme != "http" or btc.hostname not in {"127.0.0.1", "::1", "localhost"}:
+                    raise ValueError("local-node bitcoin_url must use HTTP loopback")
+            elif btc.scheme != "https":
+                raise ValueError("external bitcoin_url requires HTTPS")
+            auth = Path(anchors["auth_file"])
+            if (not auth.is_absolute() or not re.fullmatch(r"/[a-zA-Z0-9._/-]+", str(auth))
+                    or auth.is_symlink() or not auth.is_file() or not 0 < auth.stat().st_size <= 1024):
+                raise ValueError("Bitcoin auth_file must be an absolute path to a small regular credential file")
     if "historical_block" in rpc and (type(rpc["historical_block"]) is not int or rpc["historical_block"] < 0):
         raise ValueError("historical_block must be a nonnegative integer")
     if "transaction" in rpc and not HASH.fullmatch(str(rpc["transaction"])):
@@ -221,8 +241,12 @@ def local_rpc_config(config, *, host):
     """Bridge Docker to host loopback through a private socket, without a host TCP listener."""
     listen = "unix:/run/usdb-rpc/upstream.sock" if host else "8080"
     routes = []
-    for route in ("read", "trace", "broadcast", *(("indexer",) if config["rpc"].get("indexer_url") else ())):
-        upstream = config["rpc"][route + "_url"] if host else "http://unix:/run/usdb-rpc/upstream.sock:/" + route
+    endpoints = {name: config["rpc"][name + "_url"] for name in ("read", "trace", "broadcast", "indexer")
+                 if config["rpc"].get(name + "_url")}
+    if config.get("anchors", {}).get("bitcoin_url"):
+        endpoints["bitcoin"] = config["anchors"]["bitcoin_url"]
+    for route, url in endpoints.items():
+        upstream = url if host else "http://unix:/run/usdb-rpc/upstream.sock:/" + route
         parsed = endpoint(upstream) if host else None
         if host and not parsed.path:
             upstream += "/"
@@ -412,6 +436,16 @@ def compose_document(config, identity, lock, root):
     document = {"name": config["deployment_id"], "services": services,
             "networks": {"database": {"internal": True}, "app": {}},
             "volumes": {"postgres-data": {"labels": database_labels}, "backend-data": {}}}
+    anchors = config.get("anchors", {})
+    if anchors.get("enabled"):
+        gateway = services["gateway"]
+        document["volumes"]["anchor-data"] = {"labels": {"io.usdb.genesis": identity["genesis_block_hash"]}}
+        gateway["environment"]["ANCHOR_DB"] = "/data/anchors.sqlite"
+        gateway["volumes"].append("anchor-data:/data")
+        if anchors.get("bitcoin_url"):
+            gateway["environment"]["BITCOIN_UPSTREAM"] = (
+                "http://rpc-relay:8080/bitcoin" if rpc["mode"] == "local-node" else anchors["bitcoin_url"])
+            gateway["volumes"].append(f"{anchors['auth_file']}:/config/bitcoin.auth:ro")
     if ingress.get("bind_address_ipv6"):
         # Native IPv6 avoids an IPv6-to-IPv4 userland proxy obscuring visitor IPs.
         # Internal database, node relay and faucet networks remain private IPv4.

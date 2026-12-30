@@ -21,7 +21,8 @@ flowchart LR
   worker -->|经审核的 HTTPS 查询| ingress
   gateway --> indexed["Blockscout API 与索引库"]
   gateway --> usdb["USDB RPC 与私有 Indexer"]
-  gateway -.-> reverse["M1.3 Bitcoin 数据与锚点反查索引"]
+  gateway --> reverse["可选 SQLite 关联索引"]
+  gateway --> core["可选 Bitcoin Core 只读入口"]
 ```
 
 只有数据服务运营者需要维护链与索引。App 安装包包含本地页面和一个受限读取服务，不包含远端网页 iframe、链数据库或 USDBNode 管理服务。可在标准单容器模型验证，无需等待平台支持多容器。图中个人收藏为后续能力。

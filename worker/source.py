@@ -68,6 +68,7 @@ def origin(value):
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PASS = re.compile(r"[0-9a-f]{64}i(0|[1-9][0-9]{0,9})")
+BTC_CURSOR = re.compile(r"0x[0-9a-f]{64}\.[1-9][0-9]{0,18}")
 LISTS = {"blocks", "transactions", "block-transactions", "address-transactions"}
 CURSOR_KEYS = {
     "blocks": ("block_number", "items_count"),
@@ -113,6 +114,19 @@ def request_path(target):
         pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8)
         params = dict(pairs)
         require(len(params) == len(pairs) and urlencode(pairs) == query)
+        if operation == "bitcoin":
+            value = params.pop("ref", "")
+            if not DIGEST.fullmatch(value):
+                decimal(value, 32)
+            if params:
+                require(DIGEST.fullmatch(value) and set(params) == {"cursor"} and BTC_CURSOR.fullmatch(params["cursor"]))
+            return operation, value, "/api/usdb/v1/bitcoin/blocks/" + value + ("?" + urlencode(params) if params else "")
+        if operation == "history":
+            value = params.pop("id", "")
+            require(valid_pass(value) and set(params) in ({"height", "state"}, {"height", "state", "cursor"}))
+            decimal(params["height"], 32)
+            require(DIGEST.fullmatch(params["state"]) and re.fullmatch(r"0|[1-9][0-9]{0,4}", params.get("cursor", "0")))
+            return operation, value, "/api/usdb/v1/passes/" + value + "/history?" + urlencode(params)
         if operation == "pass":
             value = params.pop("id", "")
             require(valid_pass(value))
@@ -210,7 +224,9 @@ def fetch(host, port, path):
                             "ECONOMICS_HISTORY_UNAVAILABLE", "ECONOMICS_NODE_UPGRADE_REQUIRED",
                             "ECONOMICS_VERIFICATION_FAILED", "ECONOMICS_TIMEOUT", "INDEXER_NOT_READY",
                             "ECONOMICS_POLICY_UNSUPPORTED", "ECONOMICS_REPLAY_LIMIT",
-                            "INDEXER_NETWORK_MISMATCH", "CHAIN_IDENTITY_UNAVAILABLE", "BUSY"):
+                            "INDEXER_NETWORK_MISMATCH", "CHAIN_IDENTITY_UNAVAILABLE", "BUSY",
+                            "ANCHOR_INDEX_DISABLED", "ANCHOR_INDEX_NOT_READY", "ANCHOR_NOT_FOUND",
+                            "BITCOIN_UNAVAILABLE", "BITCOIN_NOT_READY"):
                     raise Fault(code, response.status)
             if response.status == 404:
                 raise Fault("NOT_FOUND", 404)
@@ -277,8 +293,14 @@ def overview(payload, network):
             btc[key] = indexer[key]
         if btc["status"] == "ready":
             require(btc["query_ready"] and btc["consensus_ready"] and btc["btc_height"] is not None)
-    return dict(schema_version=SCHEMA, network=network, chain=head, explorer=indexed,
-                indexer=btc, updated_at=timestamp(payload.get("updated_at")))
+    result = dict(schema_version=SCHEMA, network=network, chain=head, explorer=indexed,
+                  indexer=btc, updated_at=timestamp(payload.get("updated_at")))
+    if "anchors" in payload:
+        try:
+            result["anchors"] = anchor_summary(payload["anchors"], network, head)
+        except Fault:
+            result["anchors"] = {"status": "unavailable", "updated_at": result["updated_at"]}
+    return result
 
 
 def party(value):
@@ -432,12 +454,16 @@ class Source:
                     return data
             index = self.index
             generation = self.generation
-            if operation not in ("economics", "pass"):
+            if operation not in ("economics", "pass", "history", "bitcoin"):
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
             self.lock.release()
         data = fetch(self.host, self.port, path)
-        if operation == "economics":
+        if operation == "bitcoin":
+            result = bitcoin_page(data, value, path, self.network)
+        elif operation == "history":
+            result = event_page(data, value, path, self.network)
+        elif operation == "economics":
             result = economics(data, value, self.policy)
         elif operation == "pass":
             result = pass_detail(data, value, path, self.policy)
@@ -468,3 +494,134 @@ class Source:
         require(self.generation == generation or (self.expiry > time.monotonic() and self.index == index),
                 "RECHECK_HEAD", 503)
         return result
+
+
+def coverage(raw):
+    require(type(raw) is dict)
+    through, head = decimal(raw.get("through")), decimal(raw.get("head"))
+    require(int(through) <= int(head))
+    return dict(through=through, head=head, hash=identifier(raw.get("hash")))
+
+
+def anchor_row(raw, network):
+    require(type(raw) is dict and valid_pass(raw.get("pass_id")))
+    height, age, btc = decimal(raw.get("height")), uint32(raw.get("age")), uint32(raw.get("btc_height"))
+    require(int(height) > age and age <= 6650 and btc >= network["btc_index_origin_height"])
+    return dict(height=height, hash=identifier(raw.get("hash")), parent_hash=identifier(raw.get("parent_hash")),
+                btc_height=btc, age=age, pass_id=raw["pass_id"], snapshot_id=identifier(raw.get("snapshot_id"), DIGEST),
+                system_state_id=identifier(raw.get("system_state_id"), DIGEST))
+
+
+def anchor_summary(raw, network, head):
+    require(type(raw) is dict and raw.get("status") in ("ready", "backfilling", "unavailable", "rechecking"))
+    result = dict(status=raw["status"], updated_at=timestamp(raw.get("updated_at")))
+    if raw["status"] in ("ready", "backfilling"):
+        limit = coverage(raw.get("coverage"))
+        require(int(limit["through"]) <= int(head["height"]) and
+                (limit["through"] != head["height"] or limit["hash"] == head["hash"]))
+        result["coverage"] = limit
+        if limit["through"] != "0":
+            latest = anchor_row(raw.get("latest"), network)
+            require(latest["height"] == limit["through"] and latest["hash"] == limit["hash"])
+            result["latest"] = latest
+            if "recent" in raw:
+                recent = raw["recent"]
+                require(type(recent) is list and 1 <= len(recent) <= 6)
+                result["recent"] = []
+                through, previous = int(limit["through"]), latest["btc_height"] + 1
+                for span in recent:
+                    require(type(span) is dict)
+                    n = uint32(span.get("btc_height"))
+                    start, end = decimal(span.get("first")), decimal(span.get("last"))
+                    require(network["btc_index_origin_height"] <= n < previous and
+                            0 < int(start) <= int(end) == through and through - int(start) <= 6650)
+                    result["recent"].append(dict(btc_height=n, first=start, last=end))
+                    through, previous = int(start) - 1, n
+                require(result["recent"][0]["btc_height"] == latest["btc_height"] and
+                        int(latest["height"]) - int(result["recent"][0]["first"]) == latest["age"])
+            if "bitcoin_hash" in raw:
+                result["bitcoin_hash"] = identifier(raw["bitcoin_hash"], DIGEST)
+        if "tip" in raw:
+            tip = raw["tip"]
+            require(type(tip) is dict and tip.get("chain") == "main" and tip.get("initialblockdownload") is False)
+            blocks = uint32(tip.get("blocks"))
+            require(blocks > 0 and uint32(tip.get("headers")) == blocks)
+            result["tip"] = dict(blocks=blocks, headers=blocks, chain="main", initialblockdownload=False,
+                                 bestblockhash=identifier(tip.get("bestblockhash"), DIGEST))
+    return result
+
+
+def bitcoin_page(data, ref, path, network):
+    require(data.get("schema_version") == SCHEMA)
+    height, block_hash = uint32(data.get("btc_height")), identifier(data.get("bitcoin_hash"), DIGEST)
+    require(ref in (str(height), block_hash), "STATE_CHANGED", 409)
+    limit = coverage(data.get("coverage"))
+    count = int(decimal(data.get("references")))
+    require(type(data.get("items")) is list and len(data["items"]) <= 25 and count <= 6651)
+    result = dict(schema_version=SCHEMA, btc_height=height, bitcoin_hash=block_hash, coverage=limit,
+                  references=str(count), first=None, last=None, items=[])
+    if "header" in data:
+        h = data["header"]
+        require(type(h) is dict and h.get("hash") == block_hash and uint32(h.get("height")) == height)
+        result["header"] = dict(hash=block_hash, height=height, time=uint32(h.get("time")),
+                               nTx=uint32(h.get("nTx")), confirmations=uint32(h.get("confirmations")))
+        require(all(result["header"][k] > 0 for k in ("nTx", "time", "confirmations")))
+        if height:
+            result["header"]["previousblockhash"] = identifier(h.get("previousblockhash"), DIGEST)
+    incoming = dict(parse_qsl(urlsplit(path).query)).get("cursor")
+    if not count:
+        require("header" in result and not incoming and not data["items"] and
+                all(data.get(k) is None for k in ("first", "last", "next_cursor")))
+        return result
+    first, last = int(decimal(data.get("first"))), int(decimal(data.get("last")))
+    require(0 < first <= last <= int(limit["through"]) and last - first + 1 == count)
+    result.update(first=str(first), last=str(last))
+    upper = last
+    if incoming:
+        end, before = incoming.split(".")
+        require(end == limit["hash"] and first < int(before) <= last)
+        upper = int(before) - 1
+    require(len(data["items"]) == min(25, upper - first + 1))
+    for item in data["items"]:
+        row = anchor_row(item, network)
+        require(row["height"] == str(upper) and row["age"] == upper - first and row["btc_height"] == height)
+        if result["items"]:
+            parent = result["items"][-1]
+            require(row["hash"] == parent["parent_hash"] and all(
+                row[k] == parent[k] for k in ("snapshot_id", "system_state_id")))
+        if row["height"] == limit["through"]:
+            require(row["hash"] == limit["hash"])
+        result["items"].append(row)
+        upper -= 1
+    expected = limit["hash"] + "." + str(upper + 1) if upper >= first else None
+    require(data.get("next_cursor") == expected)
+    if expected:
+        result["next_cursor"] = expected
+    return result
+
+
+def event_page(data, pass_id, path, network):
+    params = dict(parse_qsl(urlsplit(path).query))
+    h = uint32(data.get("btc_height"))
+    require(data.get("schema_version") == SCHEMA and data.get("pass_id") == pass_id and
+            params["height"] == str(h) and params["state"] == data.get("system_state_id"), "STATE_CHANGED", 409)
+    page, total = int(params.get("cursor", "0")), int(decimal(data.get("total")))
+    items = data.get("items")
+    require(type(items) is list and len(items) == min(25, total - 25 * page))
+    result = dict(schema_version=SCHEMA, pass_id=pass_id, btc_height=h, system_state_id=params["state"],
+                  snapshot_id=identifier(data.get("snapshot_id"), DIGEST),
+                  bitcoin_hash=identifier(data.get("bitcoin_hash"), DIGEST), total=str(total), items=[])
+    previous = (h + 1, 0)
+    for row in items:
+        require(type(row) is dict)
+        event_id, height = decimal(row.get("event_id"), 63), uint32(row.get("block_height"))
+        require(event_id != "0" and network["btc_index_origin_height"] <= height and (height, int(event_id)) < previous)
+        require(row.get("event_type") in ("mint", "invalid_mint", "owner_transfer", "state_update", "satpoint_update"))
+        require(row.get("state") in ("active", "consumed", "dormant", "burned", "invalid"))
+        previous = (height, int(event_id))
+        result["items"].append(dict(event_id=event_id, block_height=height, event_type=row["event_type"], state=row["state"]))
+    expected = str(page + 1) if (page + 1) * 25 < total and page < 99999 else None
+    require(data.get("next_cursor") == expected)
+    if expected:
+        result["next_cursor"] = expected
+    return result
