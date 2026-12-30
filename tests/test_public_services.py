@@ -112,6 +112,7 @@ class PublicServicesTests(unittest.TestCase):
         self.assertEqual(gateway["environment"]["BITCOIN_UPSTREAM"], "http://rpc-relay:8080/bitcoin")
         self.assertEqual(gateway["environment"]["ANCHOR_DB"], "/data/anchors.sqlite")
         self.assertIn("anchor-data:/data", gateway["volumes"])
+        self.assertNotIn("BITCOIN_BROWSE", gateway["environment"])
         self.assertIn(f"{secret}:/config/bitcoin.auth:ro", gateway["volumes"])
         for name, service in doc["services"].items():
             if name != "gateway":
@@ -121,6 +122,56 @@ class PublicServicesTests(unittest.TestCase):
         for path in self.state.glob("*"):
             if path.is_file():
                 self.assertNotIn(b"dummy-secret", path.read_bytes())
+
+    def test_bitcoin_browser_standalone_and_shared_core(self):
+        secret = self.root / "btc.auth"
+        secret.write_text("reader:private-test-password")
+        self.config["bitcoin"] = dict(enabled=True, bitcoin_url="https://btc.example.test", auth_file=str(secret))
+        doc = self.prepare()
+        self.assertNotIn("anchor-data", doc["volumes"])
+        env = doc["services"]["gateway"]["environment"]
+        self.assertEqual((env["BITCOIN_BROWSE"], env["BITCOIN_UPSTREAM"]), ("1", "https://btc.example.test"))
+        self.assertFalse(env["INDEXER_UPSTREAM"])
+        self.assertNotIn("private-test-password", json.dumps(doc))
+        for name, service in doc["services"].items():
+            if name != "gateway":
+                self.assertNotIn(str(secret), json.dumps(service))
+                self.assertNotIn("BITCOIN_BROWSE", json.dumps(service))
+        self.config["rpc"] = {"mode": "local-node"}
+        self.config["bitcoin"]["bitcoin_url"] = "http://127.0.0.1:8332"
+        self.state = self.root / "local"
+        self.assertEqual(self.prepare()["services"]["gateway"]["environment"]["BITCOIN_UPSTREAM"],
+                         "http://rpc-relay:8080/bitcoin")
+        self.assertIn("http://127.0.0.1:8332/", (self.state / "rpc-host.conf").read_text())
+        self.assertNotIn("/bitcoin", (self.state / "nginx.conf").read_text())
+        self.config["anchors"] = self.config["bitcoin"]
+        self.config["bitcoin"] = dict(enabled=True)
+        self.state = self.root / "shared"
+        gateway = self.prepare()["services"]["gateway"]
+        self.assertEqual(gateway["environment"]["BITCOIN_BROWSE"], "1")
+        self.assertEqual(gateway["environment"]["ANCHOR_DB"], "/data/anchors.sqlite")
+        self.assertEqual(gateway["volumes"].count(f"{secret}:/config/bitcoin.auth:ro"), 1)
+        self.config["bitcoin"] = self.config["anchors"]
+        self.save()
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            CONFIG.load_config(self.input, KIT)
+
+    def test_bitcoin_browser_rejects_ambiguous_configuration(self):
+        secret = self.root / "btc.auth"
+        secret.write_text("reader:private-test-password")
+        core = dict(enabled=True, bitcoin_url="https://btc.example.test", auth_file=str(secret))
+        for invalid in (None, {}, dict(enabled=True), dict(core, enabled=False), dict(core, enabled=1),
+                        dict(core, auth_file="relative"), dict(core, bitcoin_url="http://127.0.0.1:8332"),
+                        dict(core, bitcoin_url="https://btc.example.test/rpc"), dict(core, method="getblock")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.config["bitcoin"] = invalid
+                self.save()
+                CONFIG.load_config(self.input, KIT)
+        self.config["rpc"] = {"mode": "local-node"}
+        self.config["bitcoin"] = dict(core, bitcoin_url="http://192.168.1.1")
+        self.save()
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            CONFIG.load_config(self.input, KIT)
 
     def test_anchor_options_and_disabled_core(self):
         for invalid in (dict(enabled=True), dict(enabled="true"), dict(enabled=True, bitcoin_url="http://btc")):

@@ -67,9 +67,26 @@ def probe(policy, deadline):
             raise
         trends = "unavailable"
     anchors = head.get("anchors", {})
+    # Discovery is cheap. Probe status only for a source advertising the supported contract.
+    core = "disabled"
+    if head.get("bitcoin_version") == 1:
+        core = "unavailable"
+        if deadline - time.monotonic() > 2:
+            try:
+                tip = client.read(PREFIX + "btc-status")["tip"]
+                anchor_tip = anchors.get("tip")
+                if anchor_tip and tip["height"] == anchor_tip["blocks"]:
+                    require(tip["hash"] == anchor_tip["bestblockhash"], "CHAIN_CONFLICT", 409)
+                core = "ready"
+            except Fault as exc:
+                if exc.code in ("CHAIN_CONFLICT", "NETWORK_MISMATCH", "BITCOIN_NETWORK_MISMATCH",
+                                "INDEXER_NETWORK_MISMATCH", "SOURCE_DENIED", "STATE_CHANGED"):
+                    raise
+                if exc.code == "BITCOIN_NOT_READY":
+                    core = "syncing"
     return dict(network=policy["network"], head=head["chain"]["height"], indexed=index["height"],
                 miner=head["indexer"]["status"], anchors=anchors.get("status", "unavailable"),
-                bitcoin=bool(anchors.get("tip")), trends=trends)
+                bitcoin=bool(anchors.get("tip")) or core == "ready", bitcoin_browse=core, trends=trends)
 
 
 class Manager:

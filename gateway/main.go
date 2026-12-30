@@ -188,6 +188,7 @@ type bucket struct {
 	updated time.Time
 }
 type gateway struct {
+	bitcoin                    *bitcoinBrowser
 	trends                     *trendSampler
 	anchors                    *anchorIndex
 	broadcast                  *gateway
@@ -474,16 +475,25 @@ func main() {
 		go func() { defer close(done); g.trends.run(ctx, g) }()
 		defer func() { stop(); <-done }()
 	}
+	var core *bitcoinSource
+	if endpoint := os.Getenv("BITCOIN_UPSTREAM"); endpoint != "" {
+		if !g.catalog.valid(g) || g.catalog.Bundle != "usdb-testnet-v1" || g.catalog.BTCNetwork != "btc-mainnet" {
+			log.Fatal("Bitcoin requires the testnet-v1 catalog with Bitcoin mainnet")
+		}
+		core, err = newBitcoinSource(endpoint, "/config/bitcoin.auth")
+		if err != nil {
+			log.Fatal("Invalid Bitcoin read endpoint or credential file")
+		}
+	}
+	if enabled := os.Getenv("BITCOIN_BROWSE"); enabled != "" {
+		if enabled != "1" || core == nil {
+			log.Fatal("Bitcoin browsing requires BITCOIN_BROWSE=1 and a private Core source")
+		}
+		g.bitcoin = newBitcoinBrowser(core)
+	}
 	if database := os.Getenv("ANCHOR_DB"); database != "" {
 		if g.indexer == nil || g.catalog.Bundle != "usdb-testnet-v1" || g.catalog.BTCNetwork != "btc-mainnet" {
 			log.Fatal("Anchor index requires testnet-v1 and a private Indexer")
-		}
-		var core *bitcoinSource
-		if endpoint := os.Getenv("BITCOIN_UPSTREAM"); endpoint != "" {
-			core, err = newBitcoinSource(endpoint, "/config/bitcoin.auth")
-			if err != nil {
-				log.Fatal("Invalid Bitcoin read endpoint or credential file")
-			}
 		}
 		g.anchors, err = openAnchors(database, g.catalog, core)
 		if err != nil {

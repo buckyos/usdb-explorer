@@ -6,6 +6,7 @@
   "required": ["schema_version", "updated_at", "network", "chain", "explorer", "indexer"],
   "properties": {
     "schema_version": {"const": "usdb-explorer-public:v1"},
+    "bitcoin_version": {"type": "integer", "minimum": 1},
     "updated_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
     "network": {
       "type": "object",

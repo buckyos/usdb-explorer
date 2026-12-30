@@ -5,7 +5,7 @@ import {date, format} from "./shared"
 
 type Probe = {
   ticket: string, until: number, checked_at: number, elapsed_ms: number,
-  head: string, indexed: string, miner: string, anchors: string, bitcoin: boolean, trends: string
+  head: string, indexed: string, miner: string, anchors: string, bitcoin: boolean, bitcoin_browse: string, trends: string
 }
 type Action = {kind: "edit", entry?: Entry} | {kind: "remove" | "prefer", entry: Entry}
 type Props = {
@@ -27,6 +27,8 @@ const errors: Record<string, string> = {
   SOURCES_UNAVAILABLE: "无法读写私有数据目录，请检查应用存储。",
   SOURCES_INVALID_STORE: "私有目录无效，未覆盖原文件。请检查应用存储。",
   NETWORK_MISMATCH: "链身份不匹配。请核对链 ID、创世哈希和 Bitcoin 网络。",
+  BITCOIN_NETWORK_MISMATCH: "Bitcoin 网络或创世哈希不匹配，请检查来源的 Core 配置。",
+  STATE_CHANGED: "检测期间链上状态发生变化，请重新检测。",
   INDEXER_NETWORK_MISMATCH: "Bitcoin 索引的网络身份不匹配。",
   CHAIN_IDENTITY_UNAVAILABLE: "暂时无法核验链身份，请稍后重新检测。",
   CHAIN_CONFLICT: "同一高度的区块哈希不一致，请检查源站。",
@@ -64,6 +66,8 @@ function ProbeResult({result}: {result: Probe}) {
     <small>矿工证 {result.miner === "ready" ? "就绪" : "暂不可用"} · 双链索引 {index}</small>
     <small>BTC 链头 {result.bitcoin ? "可用" : "未提供"} · 趋势 {result.trends === "ready" ? "可用" :
       result.trends === "partial" ? "部分可用" : result.trends === "collecting" ? "采集中" : "暂不可用"}</small>
+    {result.bitcoin_browse !== "disabled" && <small>Bitcoin 浏览接口 · {result.bitcoin_browse === "ready" ? "节点就绪" :
+      result.bitcoin_browse === "syncing" ? "节点尚未就绪" : "暂时无法核对"}</small>}
     <small>选配功能缺失不影响基础浏览。请在 2 分钟内保存。</small>
   </div>
 }

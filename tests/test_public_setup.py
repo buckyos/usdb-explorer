@@ -154,6 +154,17 @@ class PublicSetupTests(unittest.TestCase):
         self.assertIn("prepare --replace", self.output.getvalue())
         self.assertNotIn("private.internal", str(answers.seen) + self.output.getvalue())
 
+    def test_setup_preserves_opt_in_bitcoin_without_echoing_secret(self):
+        self.run_setup()
+        config = self.config()
+        secret = self.root / "bitcoin.auth"
+        secret.write_text("reader:private-test-password")
+        config["bitcoin"] = dict(enabled=True, bitcoin_url="http://127.0.0.1:8332", auth_file=str(secret))
+        PUBLIC.write_json(self.source, config)
+        self.run_setup()
+        self.assertEqual(self.config()["bitcoin"], config["bitcoin"])
+        self.assertNotIn("private-test-password", self.output.getvalue())
+
     def test_missing_source_recovers_settings_from_verified_deployment(self):
         self.initial(deployment_id="recovered-explorer")
         PUBLIC.prepare(self.source, self.state)

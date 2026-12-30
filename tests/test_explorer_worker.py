@@ -102,6 +102,49 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(origin=value), self.assertRaisesRegex(source.Fault, "SOURCE_PORT"):
                 source_manager.endpoint(value, ZONE)
 
+    def test_bitcoin_browse_contract(self):
+        for path in ("btc-block?ref=01", "btc-block?ref=1&cursor=" + BTC_HASH + ".25",
+                     "btc-blocks?cursor=" + BTC_HASH + ".8.10", "btc-blocks?cursor=" + BTC_HASH + ".10.1",
+                     "btc-tx?ref=" + HASH, "btc-tx?ref=" + BTC_HASH + "&cursor=" + BTC_HASH + ".25",
+                     "btc-tx?ref=" + BTC_HASH + "&block=" + BTC_HASH + "&cursor=" + BTC_HASH + "." + TX[2:] + ".25",
+                     "btc-status?url=local", "btc-status?block=" + BTC_HASH, "btc-status?cursor=1"):
+            with self.subTest(path=path), self.assertRaisesRegex(source.Fault, "INVALID_QUERY"):
+                source.request_path(PREFIX + path)
+        for version in (None, True, 2, "1"):
+            self.assertNotIn("bitcoin_version", source.overview(dict(HEAD, bitcoin_version=version), NETWORK))
+        sample = dict(schema_version=source.SCHEMA, updated_at=HEAD["updated_at"], bitcoin_version=1,
+                      network="btc-mainnet", genesis=source.BTC_GENESIS, tip=dict(height=1, hash=BTC_HASH))
+        head = dict(height=1, hash=BTC_HASH, previousblockhash=source.BTC_GENESIS, time=12345, nTx=1, confirmations=1)
+        genesis = dict(height=0, hash=source.BTC_GENESIS, time=123, nTx=1, confirmations=2)
+        page = dict(sample, items=[head, genesis])
+        read = lambda target, body: source.core_page(*source.request_path(PREFIX + target), body, NETWORK)
+        self.assertEqual(read("btc-blocks", page)["items"], page["items"])
+        for change in (dict(network="regtest"), dict(genesis=BTC_HASH), dict(next_cursor="x"),
+                       dict(items=[head]), dict(items=[head, dict(genesis, confirmations=1)]),
+                       dict(items=[dict(head, previousblockhash=TX[2:]), genesis])):
+            with self.assertRaises(source.Fault):
+                read("btc-blocks", dict(page, **change))
+        block = dict(sample, header=head, size=250, weight=990, offset=0, txids=[TX[2:]])
+        self.assertEqual(read("btc-block?ref=1", block)["txids"], [TX[2:]])
+        for change in (dict(offset=True), dict(header=dict(head, nTx=2)), dict(weight=1001),
+                       dict(txids=[]), dict(header=dict(head, nTx=2), txids=[TX[2:]]*2)):
+            with self.assertRaises(source.Fault):
+                read("btc-block?ref=1", dict(block, **change))
+        tx = dict(block, txid=TX[2:], vsize=248, input_count=1, output_count=1, coinbase=False,
+                  output_sats="26", fee_sats="1", inputs=[dict(index=0, txid=HASH[2:], vout=0,
+                  prevout=dict(type="pubkeyhash", value_sats="27", hex="PRIVATE"))],
+                  outputs=[dict(index=0, value_sats="26", type="pubkeyhash", hex="PRIVATE")], hex="PRIVATE")
+        path = "btc-tx?ref=" + TX[2:] + "&block=" + BTC_HASH
+        self.assertNotIn("PRIVATE", json.dumps(read(path, tx)))
+        for change in (dict(txid=HASH[2:]), dict(output_sats=26), dict(fee_sats="0"),
+                       dict(input_count=2), dict(outputs=[dict(index=1, value_sats="26", type="pubkeyhash")])):
+            with self.assertRaises(source.Fault):
+                read(path, dict(tx, **change))
+        more = dict(tx, offset=25, inputs=[], output_count=26, output_sats="52",
+                    outputs=[dict(index=25, value_sats="2", type="pubkeyhash")])
+        cursor = BTC_HASH + "." + TX[2:] + ".25"
+        self.assertEqual(read(path + "&cursor=" + cursor, more)["offset"], 25)
+
     def test_approved_origin(self):
         self.assertEqual(source.origin("https://explorer.example.test:28443"), ("explorer.example.test", 28443))
         for value in ("https://user@demo.example.test",
@@ -510,6 +553,20 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(code, status, result)
         return result
 
+    def test_owner_source_bitcoin_probe(self):
+        headers, body = self.source_headers(), {"origin": self.endpoint}
+        self.custom.data[OVERVIEW] = dict(HEAD, bitcoin_version=1)
+        status = "/api/usdb/v1/bitcoin/status"
+        self.custom.data[status] = dict(schema_version=source.SCHEMA, bitcoin_version=1, genesis=source.BTC_GENESIS,
+            network="btc-mainnet", updated_at=HEAD["updated_at"], tip=dict(height=123, hash=BTC_HASH),
+            pruned=False, prune_height=None, txindex="disabled")
+        self.assertEqual(self.change_sources(headers, body, test=True)["bitcoin_browse"], "ready")
+        self.custom.data[status]["network"] = "regtest"
+        error = self.change_sources(headers, body, 409, test=True)
+        self.assertEqual(error["error"]["code"], "BITCOIN_NETWORK_MISMATCH")
+        self.custom.data[status] = (503, {"error": {"code": "BITCOIN_NOT_READY"}})
+        self.assertEqual(self.change_sources(headers, body, test=True)["bitcoin_browse"], "syncing")
+
     def test_owner_source_auth(self):
         headers = self.source_headers()
         other = self.call("favorites")[1]["csrf"]
@@ -722,6 +779,38 @@ class IntegrationTest(unittest.TestCase):
             self.assertTrue(set(headers) <= {"Host", "Accept", "Accept-Encoding", "Connection"})
         self.verify.side_effect = [True, False]
         self.assertEqual(self.call("blocks"), (401, {"error": {"code": "LOGIN_REQUIRED", "retryable": False}}))
+
+    def test_independent_bitcoin_routes(self):
+        # Never speculate against an old source or let it redirect the request.
+        self.assertEqual(self.call("btc-status")[1]["error"]["code"], "BITCOIN_DISABLED")
+        self.assertEqual([path for path, _ in self.upstream.seen], [OVERVIEW])
+        self.upstream.data[OVERVIEW] = dict(HEAD, bitcoin_version=1, explorer={"status": "unavailable"},
+                                            indexer={"status": "unavailable"})
+        self.assertEqual(self.call("overview")[1]["bitcoin_version"], 1)
+        base = "/api/usdb/v1/bitcoin/"
+        self.upstream.data[base + "status"] = dict(schema_version=source.SCHEMA, bitcoin_version=1,
+            network="btc-mainnet", genesis=source.BTC_GENESIS, tip=dict(height=12, hash=BTC_HASH),
+            updated_at=HEAD["updated_at"], pruned=True, prune_height=8, txindex="syncing", credentials="PRIVATE")
+        code, result = self.call("btc-status")
+        self.assertEqual((code, result["prune_height"], result["txindex"]), (200, 8, "syncing"))
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        for target, path, status, error in (
+                ("btc-blocks", "blocks", 503, "BITCOIN_NOT_READY"),
+                ("btc-block?ref=5", "block/5", 503, "BITCOIN_PRUNED"),
+                ("btc-tx?ref=" + TX[2:], "transactions/" + TX[2:], 503, "BITCOIN_TXINDEX_REQUIRED"),
+                ("btc-tx?ref=" + TX[2:] + "&block=" + BTC_HASH, "transactions/" + TX[2:] + "?block=" + BTC_HASH,
+                 404, "BITCOIN_TX_NOT_FOUND")):
+            self.upstream.data[base + path] = (status, {"error": {"code": error, "debug": "PRIVATE"}})
+            code, result = self.call(target)
+            self.assertEqual((code, result["error"]["code"]), (status, error))
+            self.assertNotIn("PRIVATE", json.dumps(result))
+            remote, headers = self.upstream.seen[-1]
+            self.assertEqual(remote, base + path)
+            self.assertFalse({"Authorization", "Cookie"}.intersection(headers))
+        self.upstream.data[OVERVIEW] = HEAD
+        self.assertEqual(self.call("overview")[0], 200)
+        self.assertEqual(self.call("btc-status")[1]["error"]["code"], "BITCOIN_DISABLED")
+        self.assertEqual(self.upstream.seen[-1][0], OVERVIEW)
 
     def test_trends_are_a_single_public_read(self):
         with patch.dict(self.upstream.data, {"/api/usdb/v1/overview": dict(HEAD, explorer=dict(status="unavailable"))}):
@@ -1203,10 +1292,12 @@ main.main()
         action("检测连接").click()
         dialog.get_by_text("链身份不匹配", exact=False).wait_for()
         self.assertTrue(action("保存").is_disabled())
-        self.custom.data[OVERVIEW] = HEAD
+        self.custom.data[OVERVIEW] = dict(HEAD, bitcoin_version=1)
+        self.custom.data["/api/usdb/v1/bitcoin/status"] = (503, {"error": {"code": "BITCOIN_NOT_READY"}})
         action("检测连接").click()
         dialog.get_by_text("检测通过", exact=False).wait_for()
         self.assertIn("已索引 #154,516", dialog.locator(".source-result").inner_text())
+        self.assertIn("Bitcoin 浏览接口 · 节点尚未就绪", dialog.locator(".source-result").inner_text())
         self.assertTrue(action("保存").is_enabled())
         page.set_viewport_size({"width": 320, "height": 620})
         action("保存").scroll_into_view_if_needed()

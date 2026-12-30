@@ -189,7 +189,7 @@ async function sampleOverview(scope: ReadScope) {
     if (btc.btc_height !== null) committed = decimal(btc.btc_height, 32)
   }
   return {auth: session(data.client_session, scope.sourceId), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
-    stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
+    bitcoinAvailable: data.bitcoin_version === 1, stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
 }
 export type Overview = Awaited<ReturnType<typeof sampleOverview>>
 

@@ -136,10 +136,13 @@ func newBitcoinSource(endpoint, file string) (*bitcoinSource, error) {
 
 func (c *bitcoinSource) hash(ctx context.Context, h uint32) (string, error) {
 	var value string
-	if err := c.rpc.rpcValue(ctx, "getblockhash", []any{h}, &value); err != nil {
-		return "", &publicFailure{503, "BITCOIN_UNAVAILABLE"}
+	if err := c.call(ctx, "getblockhash", []any{h}, &value); err != nil {
+		return "", err
 	}
-	if !digestText.MatchString(value) || h == 0 && value != bitcoinGenesis {
+	if h == 0 && value != bitcoinGenesis {
+		return "", &publicFailure{409, "BITCOIN_NETWORK_MISMATCH"}
+	}
+	if !digestText.MatchString(value) {
 		return "", invalidResponse()
 	}
 	return value, nil
@@ -158,36 +161,52 @@ func (c *bitcoinSource) match(ctx context.Context, h uint32, hash string) error 
 
 func (c *bitcoinSource) tip(ctx context.Context) (*bitcoinTip, error) {
 	var tip bitcoinTip
-	if err := c.rpc.rpcValue(ctx, "getblockchaininfo", []any{}, &tip); err != nil {
-		return nil, &publicFailure{503, "BITCOIN_UNAVAILABLE"}
-	}
-	if tip.Chain != "main" || tip.IBD == nil || *tip.IBD || tip.Headers != tip.Height || tip.Height == 0 || !digestText.MatchString(tip.Hash) {
-		return nil, &publicFailure{503, "BITCOIN_NOT_READY"}
-	}
-	if err := c.match(ctx, 0, bitcoinGenesis); err != nil {
+	if err := c.call(ctx, "getblockchaininfo", []any{}, &tip); err != nil {
 		return nil, err
 	}
-	if err := c.match(ctx, tip.Height, tip.Hash); err != nil {
+	if err := c.verifyTip(ctx, &tip); err != nil {
 		return nil, err
 	}
 	return &tip, nil
 }
 
+func (c *bitcoinSource) verifyTip(ctx context.Context, tip *bitcoinTip) error {
+	if tip.Chain != "main" {
+		return &publicFailure{409, "BITCOIN_NETWORK_MISMATCH"}
+	}
+	if tip.IBD == nil || *tip.IBD || tip.Headers != tip.Height || tip.Height == 0 || tip.Hash == bitcoinGenesis || !digestText.MatchString(tip.Hash) {
+		return &publicFailure{503, "BITCOIN_NOT_READY"}
+	}
+	if err := c.match(ctx, 0, bitcoinGenesis); err != nil {
+		return err
+	}
+	return c.match(ctx, tip.Height, tip.Hash)
+}
+
 func (c *bitcoinSource) header(ctx context.Context, hash string) (*bitcoinHeader, error) {
 	var header bitcoinHeader
-	if err := c.rpc.rpcValue(ctx, "getblockheader", []any{hash, true}, &header); err != nil {
-		return nil, &publicFailure{503, "BITCOIN_UNAVAILABLE"}
-	}
-	if header.Hash != hash || header.Time == 0 || header.Transactions == 0 ||
-		header.Height > 0 && !digestText.MatchString(header.Previous) ||
-		header.Height == 0 && (hash != bitcoinGenesis || header.Previous != "") {
-		return nil, invalidResponse()
-	}
-	if header.Confirmations <= 0 {
-		return nil, changed()
+	if err := c.readHeader(ctx, hash, &header); err != nil {
+		return nil, err
 	}
 	if err := c.match(ctx, header.Height, hash); err != nil {
 		return nil, err
 	}
 	return &header, nil
+}
+
+// Header pages follow parents and recheck their checkpoint once at the end.
+func (c *bitcoinSource) readHeader(ctx context.Context, hash string, header *bitcoinHeader) error {
+	if err := c.call(ctx, "getblockheader", []any{hash, true}, header); err != nil {
+		return err
+	}
+	if header.Hash != hash || header.Time == 0 || header.Transactions == 0 || header.Transactions > 100000 ||
+		header.Height > 0 && (!digestText.MatchString(header.Previous) || header.Previous == hash || hash == bitcoinGenesis) ||
+		header.Height == 1 && header.Previous != bitcoinGenesis ||
+		header.Height == 0 && (hash != bitcoinGenesis || header.Previous != "") {
+		return invalidResponse()
+	}
+	if header.Confirmations <= 0 {
+		return changed()
+	}
+	return nil
 }

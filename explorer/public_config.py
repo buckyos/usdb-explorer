@@ -95,7 +95,7 @@ def ipv6_binding(value, exposure):
 def load_config(path, kit):
     """Normalize one private configuration without reading a node installation."""
     value = read_json(path)
-    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors", "trends"})
+    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors", "trends", "bitcoin"})
     if value.get("sourcedao_url"):
         endpoint(value["sourcedao_url"], origin=True)
         value["sourcedao_url"] = value["sourcedao_url"].rstrip("/")
@@ -149,19 +149,30 @@ def load_config(path, kit):
             raise ValueError("anchors.enabled must be a boolean")
         if anchors["enabled"] and (not rpc.get("indexer_url") or value["network"] != "usdb-testnet-v1"):
             raise ValueError("anchors require testnet-v1 and a private indexer_url")
-        if "bitcoin_url" in anchors or "auth_file" in anchors:
-            if not anchors["enabled"] or not isinstance(anchors.get("auth_file"), str):
-                raise ValueError("Bitcoin access requires enabled anchors and an auth_file")
-            btc = endpoint(anchors.get("bitcoin_url"), origin=True)
-            if rpc["mode"] == "local-node":
-                if btc.scheme != "http" or btc.hostname not in {"127.0.0.1", "::1", "localhost"}:
-                    raise ValueError("local-node bitcoin_url must use HTTP loopback")
-            elif btc.scheme != "https":
-                raise ValueError("external bitcoin_url requires HTTPS")
-            auth = Path(anchors["auth_file"])
-            if (not auth.is_absolute() or not re.fullmatch(r"/[a-zA-Z0-9._/-]+", str(auth))
-                    or auth.is_symlink() or not auth.is_file() or not 0 < auth.stat().st_size <= 1024):
-                raise ValueError("Bitcoin auth_file must be an absolute path to a small regular credential file")
+    else:
+        anchors = {}
+    bitcoin = value.get("bitcoin", {"enabled": False})
+    fields(bitcoin, {"enabled"}, {"bitcoin_url", "auth_file"})
+    if type(bitcoin["enabled"]) is not bool or (bitcoin["enabled"] and
+            (value["network"] != "usdb-testnet-v1" or identity.get("btc_network_id") != "btc-mainnet")):
+        raise ValueError("bitcoin.enabled requires a boolean and testnet-v1 with Bitcoin mainnet")
+    # One dedicated Core account, whether used by anchors, browsing or both.
+    sources = [section for section in (anchors, bitcoin) if "bitcoin_url" in section or "auth_file" in section]
+    if len(sources) > 1 or (bitcoin["enabled"] and not sources):
+        raise ValueError("configure exactly one Bitcoin source for browsing")
+    for section in sources:
+        if not section["enabled"] or not isinstance(section.get("auth_file"), str):
+            raise ValueError("Bitcoin access requires an enabled section and an auth_file")
+        btc = endpoint(section.get("bitcoin_url"), origin=True)
+        if rpc["mode"] == "local-node":
+            if btc.scheme != "http" or btc.hostname not in {"127.0.0.1", "::1", "localhost"}:
+                raise ValueError("local-node bitcoin_url must use HTTP loopback")
+        elif btc.scheme != "https":
+            raise ValueError("external bitcoin_url requires HTTPS")
+        auth = Path(section["auth_file"])
+        if (not auth.is_absolute() or not re.fullmatch(r"/[a-zA-Z0-9._/-]+", str(auth))
+                or auth.is_symlink() or not auth.is_file() or not 0 < auth.stat().st_size <= 1024):
+            raise ValueError("Bitcoin auth_file must be an absolute path to a small regular credential file")
     if "historical_block" in rpc and (type(rpc["historical_block"]) is not int or rpc["historical_block"] < 0):
         raise ValueError("historical_block must be a nonnegative integer")
     if "transaction" in rpc and not HASH.fullmatch(str(rpc["transaction"])):
@@ -246,14 +257,19 @@ def container_rpc(config):
     return rpc
 
 
+def bitcoin_source(config):
+    """Return the single validated Core source, independent of anchor indexing."""
+    return next((config[k] for k in ("anchors", "bitcoin") if config.get(k, {}).get("bitcoin_url")), None)
+
+
 def local_rpc_config(config, *, host):
     """Bridge Docker to host loopback through a private socket, without a host TCP listener."""
     listen = "unix:/run/usdb-rpc/upstream.sock" if host else "8080"
     routes = []
     endpoints = {name: config["rpc"][name + "_url"] for name in ("read", "trace", "broadcast", "indexer")
                  if config["rpc"].get(name + "_url")}
-    if config.get("anchors", {}).get("bitcoin_url"):
-        endpoints["bitcoin"] = config["anchors"]["bitcoin_url"]
+    if core := bitcoin_source(config):
+        endpoints["bitcoin"] = core["bitcoin_url"]
     for route, url in endpoints.items():
         upstream = url if host else "http://unix:/run/usdb-rpc/upstream.sock:/" + route
         parsed = endpoint(upstream) if host else None
@@ -504,10 +520,13 @@ def compose_document(config, identity, lock, root):
         document["volumes"]["anchor-data"] = {"labels": {"io.usdb.genesis": identity["genesis_block_hash"]}}
         gateway["environment"]["ANCHOR_DB"] = "/data/anchors.sqlite"
         gateway["volumes"].append("anchor-data:/data")
-        if anchors.get("bitcoin_url"):
-            gateway["environment"]["BITCOIN_UPSTREAM"] = (
-                "http://rpc-relay:8080/bitcoin" if rpc["mode"] == "local-node" else anchors["bitcoin_url"])
-            gateway["volumes"].append(f"{anchors['auth_file']}:/config/bitcoin.auth:ro")
+    if core := bitcoin_source(config):
+        gateway = services["gateway"]
+        gateway["environment"]["BITCOIN_UPSTREAM"] = (
+            "http://rpc-relay:8080/bitcoin" if rpc["mode"] == "local-node" else core["bitcoin_url"])
+        gateway["volumes"].append(f"{core['auth_file']}:/config/bitcoin.auth:ro")
+    if config.get("bitcoin", {}).get("enabled"):
+        services["gateway"]["environment"]["BITCOIN_BROWSE"] = "1"
     if ingress.get("bind_address_ipv6"):
         # Native IPv6 avoids an IPv6-to-IPv4 userland proxy obscuring visitor IPs.
         # Internal database, node relay and faucet networks remain private IPv4.

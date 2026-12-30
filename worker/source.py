@@ -181,6 +181,8 @@ def request_path(target):
         pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8)
         params = dict(pairs)
         require(len(params) == len(pairs) and urlencode(pairs) == query)
+        if operation in CORE_OPS:
+            return core_path(operation, params)
         if operation == "bitcoin":
             value = params.pop("ref", "")
             if not DIGEST.fullmatch(value):
@@ -321,7 +323,7 @@ def fetch(host, port, path, scheme="https", timeout=13):
         with conn.getresponse() as response:
             if response.status == 429:
                 raise Fault("RATE_LIMITED", 429)
-            if response.status in (404, 409, 503, 504) and path.startswith("/api/usdb/v1/"):
+            if response.status in (400, 404, 409, 502, 503, 504) and path.startswith("/api/usdb/v1/"):
                 try:
                     error = parse(response.read(4097)).get("error")
                 except (ValueError, RecursionError):
@@ -334,7 +336,10 @@ def fetch(host, port, path, scheme="https", timeout=13):
                             "INDEXER_NETWORK_MISMATCH", "CHAIN_IDENTITY_UNAVAILABLE", "BUSY",
                             "ANCHOR_INDEX_DISABLED", "ANCHOR_INDEX_NOT_READY", "ANCHOR_NOT_FOUND",
                             "TRENDS_DISABLED", "TRENDS_UNAVAILABLE", "TRENDS_EMPTY",
-                            "BITCOIN_UNAVAILABLE", "BITCOIN_NOT_READY"):
+                            "BITCOIN_UNAVAILABLE", "BITCOIN_NOT_READY", "BITCOIN_NETWORK_MISMATCH",
+                            "BITCOIN_DISABLED", "BITCOIN_TXINDEX_REQUIRED", "BITCOIN_TX_NOT_FOUND",
+                            "BITCOIN_PRUNED", "BITCOIN_UNCONFIRMED", "BLOCK_NOT_FOUND",
+                            "INVALID_QUERY", "INVALID_UPSTREAM_RESPONSE"):
                     raise Fault(code, response.status)
             if response.status == 404:
                 raise Fault("NOT_FOUND", 404)
@@ -403,6 +408,8 @@ def overview(payload, network):
             require(btc["query_ready"] and btc["consensus_ready"] and btc["btc_height"] is not None)
     result = dict(schema_version=SCHEMA, network=network, chain=head, explorer=indexed,
                   indexer=btc, updated_at=timestamp(payload.get("updated_at")))
+    if type(payload.get("bitcoin_version")) is int and payload["bitcoin_version"] == 1:
+        result["bitcoin_version"] = 1
     if "anchors" in payload:
         try:
             result["anchors"] = anchor_summary(payload["anchors"], network, head)
@@ -736,6 +743,7 @@ class Source:
         self.index = None
         self.head = None
         self.generation = 0
+        self.bitcoin = False
 
     def fetch(self, path):
         timeout = 13
@@ -743,7 +751,7 @@ class Source:
             remaining = self.deadline - time.monotonic()
             require(remaining > 0, "SOURCE_UNAVAILABLE", 503)
             # Leave room for an optional capability to fail without losing the basic result.
-            timeout = min(remaining, 2 if path == "/api/usdb/v1/trends" else 8)
+            timeout = min(remaining, 2 if path in ("/api/usdb/v1/trends", "/api/usdb/v1/bitcoin/status") else 8)
         return fetch(self.host, self.port, path, self.scheme, timeout)
 
     def read(self, target):
@@ -759,6 +767,7 @@ class Source:
                 if data["explorer"]["status"] == "ready":
                     require(int(data["explorer"]["height"]) <= int(data["chain"]["height"]),
                             "RECHECK_HEAD", 503)
+                self.bitcoin = data.get("bitcoin_version") == 1
                 self.index = data["explorer"]
                 self.head = data["chain"]
                 self.expiry = time.monotonic() + 5
@@ -766,12 +775,16 @@ class Source:
                     return data
             index, head = self.index, self.head
             generation = self.generation
-            if operation not in ("economics", "pass", "passes", "history", "bitcoin", "trends"):
+            if operation in CORE_OPS:
+                require(self.bitcoin, "BITCOIN_DISABLED", 503)
+            elif operation not in ("economics", "pass", "passes", "history", "bitcoin", "trends"):
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
             self.lock.release()
         data = self.fetch(path)
-        if operation == "trends":
+        if operation in CORE_OPS:
+            result = core_page(operation, value, path, data, self.network)
+        elif operation == "trends":
             result = trend_page(data, head, index, self.network)
         elif operation == "bitcoin":
             result = bitcoin_page(data, value, path, self.network)
@@ -810,7 +823,8 @@ class Source:
                         "CHAIN_CONFLICT", 409)
         # A newer identity failure or fork must invalidate concurrent reads.
         require(self.generation == generation or (self.expiry > time.monotonic() and self.index == index
-                                                  and (operation != "trends" or self.head == head)),
+                                                  and (operation != "trends" or self.head == head)
+                                                  and (operation not in CORE_OPS or self.bitcoin)),
                 "RECHECK_HEAD", 503)
         return result
 
@@ -995,4 +1009,170 @@ def event_page(data, pass_id, path, network):
     require(data.get("next_cursor") == expected)
     if expected:
         result["next_cursor"] = expected
+    return result
+
+
+# Independent of the USDB reverse index. Only the fixed read projections below may be requested.
+CORE_OPS = {"btc-status": "status", "btc-blocks": "blocks", "btc-block": "block", "btc-tx": "transactions"}
+BTC_GENESIS = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+MAX_SATS = 21000000 * 100000000
+
+
+def core_path(op, params):
+    path = "/api/usdb/v1/bitcoin/" + CORE_OPS[op]
+    ref = ""
+    if op in ("btc-block", "btc-tx"):
+        ref = params.pop("ref", "")
+        if not DIGEST.fullmatch(ref):
+            require(op == "btc-block" and "cursor" not in params)
+            decimal(ref, 32)
+        path += "/" + ref
+    if "block" in params:
+        require(op == "btc-tx" and DIGEST.fullmatch(params["block"]))
+    if "cursor" in params:
+        parts = params["cursor"].split(".")
+        offset = int(decimal(parts[-1], 32))
+        if op == "btc-blocks":
+            require(len(parts) == 3 and DIGEST.fullmatch(parts[0]) and
+                    0 < offset <= int(decimal(parts[1], 32)) and offset % 10 == 0)
+        else:
+            require(0 < offset < 100000 and offset % 25 == 0)
+            require(op == "btc-block" and parts[:-1] == [ref] or
+                    op == "btc-tx" and parts[:-1] == [params.get("block"), ref])
+    require(set(params) <= {"cursor", "block"})
+    return op, ref, path + ("?" + urlencode(sorted(params.items())) if params else "")
+
+
+def core_header(raw, tip):
+    require(type(raw) is dict)
+    height, block = uint32(raw.get("height")), identifier(raw.get("hash"), DIGEST)
+    count, stamp, confirmations = (uint32(raw.get(k)) for k in ("nTx", "time", "confirmations"))
+    require(0 < count <= 100000 and stamp and confirmations)
+    require(confirmations == tip["height"] - height + 1 and
+            (height != tip["height"] or block == tip["hash"]), "STATE_CHANGED", 409)
+    row = dict(height=height, hash=block, nTx=count, time=stamp, confirmations=confirmations)
+    if height:
+        row["previousblockhash"] = identifier(raw.get("previousblockhash"), DIGEST)
+        require(block != BTC_GENESIS and row["previousblockhash"] != block and
+                (height != 1 or row["previousblockhash"] == BTC_GENESIS))
+    else:
+        require(block == BTC_GENESIS and "previousblockhash" not in raw, "BITCOIN_NETWORK_MISMATCH", 409)
+    return row
+
+
+def sats(value):
+    require(isinstance(value, str) and int(decimal(value)) <= MAX_SATS)
+    return value
+
+
+def core_output(raw):
+    require(type(raw) is dict and isinstance(raw.get("type"), str) and re.fullmatch("[a-z][a-z0-9_]{0,39}", raw["type"]))
+    item = dict(value_sats=sats(raw.get("value_sats")), type=raw["type"])
+    if "address" in raw:
+        address = raw["address"]
+        require(isinstance(address, str) and re.fullmatch(r"[13][1-9A-HJ-NP-Za-km-z]{24,34}|bc1[0-9a-z]{8,87}", address))
+        item["address"] = address
+    return item
+
+
+def core_tx(data, result, ref, offset):
+    require(data.get("txid") == ref and type(data.get("coinbase")) is bool)
+    ni, no = uint32(data.get("input_count")), uint32(data.get("output_count"))
+    require(0 < ni <= 100000 and 0 < no <= 100000 and offset < max(ni, no))
+    coinbase = data["coinbase"]
+    require(not coinbase or ni == 1 and "fee_sats" not in data)
+    vsize = uint32(data.get("vsize"))
+    require(vsize == (result["weight"] + 3) // 4)
+    result.update(txid=ref, vsize=vsize, input_count=ni, output_count=no, coinbase=coinbase,
+                  output_sats=sats(data.get("output_sats")), inputs=[], outputs=[])
+    available = not coinbase
+    spent = 0
+    for key, count in (("inputs", ni), ("outputs", no)):
+        rows = data.get(key)
+        require(type(rows) is list and len(rows) == max(0, min(25, count-offset)))
+        for i, raw in enumerate(rows, offset):
+            require(type(raw) is dict and uint32(raw.get("index")) == i)
+            if key == "outputs":
+                row = core_output(raw)
+            elif coinbase:
+                require(raw.get("coinbase") is True and not {"txid", "vout", "prevout"}.intersection(raw))
+                row = dict(coinbase=True)
+            else:
+                require("coinbase" not in raw)
+                row = dict(txid=identifier(raw.get("txid"), DIGEST), vout=uint32(raw.get("vout")))
+                if "prevout" in raw:
+                    row["prevout"] = core_output(raw["prevout"])
+                    spent += int(row["prevout"]["value_sats"])
+                else:
+                    available = False
+            result[key].append(dict(row, index=i))
+    total = int(result["output_sats"])
+    partial = sum(int(row["value_sats"]) for row in result["outputs"])
+    require(spent <= MAX_SATS and partial <= total and (no > 25 or offset or partial == total))
+    if "fee_sats" in data:
+        result["fee_sats"] = sats(data["fee_sats"])
+        require(available and total + int(result["fee_sats"]) <= MAX_SATS)
+    if not offset and ni <= 25 and available:
+        require("fee_sats" in result and spent == total + int(result["fee_sats"]))
+    return max(ni, no)
+
+
+def core_page(op, ref, path, data, network):
+    require(data.get("schema_version") == SCHEMA and type(data.get("bitcoin_version")) is int and
+            data["bitcoin_version"] == 1, "UNSUPPORTED_VERSION")
+    require(data.get("network") == network["btc_network"] == "btc-mainnet" and
+            data.get("genesis") == BTC_GENESIS, "BITCOIN_NETWORK_MISMATCH", 409)
+    require(type(data.get("tip")) is dict)
+    tip = dict(height=uint32(data["tip"].get("height")), hash=identifier(data["tip"].get("hash"), DIGEST))
+    require(tip["height"] > 0 and tip["hash"] != BTC_GENESIS)
+    result = dict(schema_version=SCHEMA, bitcoin_version=1, network="btc-mainnet", genesis=BTC_GENESIS,
+                  updated_at=timestamp(data.get("updated_at")), tip=tip)
+    query = dict(parse_qsl(urlsplit(path).query))
+    cursor = query.get("cursor")
+    offset = int(cursor.split(".")[-1]) if cursor else 0
+    following = None
+    if op == "btc-status":
+        pruned, oldest, index = data.get("pruned"), data.get("prune_height"), data.get("txindex")
+        require(type(pruned) is bool and (uint32(oldest) <= tip["height"] if pruned else oldest is None))
+        require(index in ("ready", "disabled", "syncing", "unavailable"))
+        result.update(pruned=pruned, prune_height=oldest, txindex=index)
+    elif op == "btc-blocks":
+        checkpoint, height = cursor.split(".")[:2] if cursor else (tip["hash"], str(tip["height"]))
+        start = int(height) - offset
+        require(int(height) <= tip["height"] and (int(height) != tip["height"] or checkpoint == tip["hash"]),
+                "STATE_CHANGED", 409)
+        rows = data.get("items")
+        require(type(rows) is list and len(rows) == min(10, start+1))
+        items = result["items"] = []
+        for i, raw in enumerate(rows):
+            row = core_header(raw, tip)
+            require(row["height"] == start-i and (not i or items[-1]["previousblockhash"] == row["hash"]),
+                    "STATE_CHANGED", 409)
+            items.append(row)
+        require(len({row["hash"] for row in items}) == len(items))
+        if start >= 10:
+            following = f"{checkpoint}.{height}.{offset+10}"
+    else:
+        header = core_header(data.get("header"), tip)
+        block = header["hash"]
+        size, weight = uint32(data.get("size")), uint32(data.get("weight"))
+        require(uint32(data.get("offset")) == offset and 0 < size <= weight <= min(4000000, size*4))
+        result.update(header=header, offset=offset, size=size, weight=weight)
+        if op == "btc-block":
+            require(ref in (str(header["height"]), block), "STATE_CHANGED", 409)
+            if "total_fee_sats" in data:
+                result["total_fee_sats"] = sats(data["total_fee_sats"])
+            total, prefix = header["nTx"], block
+            ids = data.get("txids")
+            require(type(ids) is list and len(ids) == min(25, total-offset) and ids)
+            result["txids"] = [identifier(value, DIGEST) for value in ids]
+            require(len(set(ids)) == len(ids))
+        else:
+            require(query.get("block", block) == block, "STATE_CHANGED", 409)
+            total, prefix = core_tx(data, result, ref, offset), block+"."+ref
+        if offset+25 < total:
+            following = f"{prefix}.{offset+25}"
+    require(data.get("next_cursor") == following)
+    if following:
+        result["next_cursor"] = following
     return result

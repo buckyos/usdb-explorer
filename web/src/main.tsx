@@ -51,6 +51,7 @@ const messages: Record<string, string> = {
   TRENDS_UNAVAILABLE: "统计样本暂不可用或已过期，请稍后刷新。",
   ANCHOR_INDEX_DISABLED: "此来源未启用双链索引。",
   ANCHOR_NOT_FOUND: "当前索引未找到已核对的关联。回填或历史状态缺失时，仍可能有引用。",
+  BITCOIN_NETWORK_MISMATCH: "Bitcoin 网络或创世哈希不匹配，已停止展示。",
   BITCOIN_UNAVAILABLE: "Bitcoin 数据源暂时不可用，无法核对区块。",
   BITCOIN_NOT_READY: "Bitcoin 节点尚未就绪，请稍后再查。",
   HISTORY_UNAVAILABLE: "数据源未保留所选矿工证的历史状态。",

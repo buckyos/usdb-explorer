@@ -2,7 +2,7 @@
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-网站和 [BuckyOS 开发版](m2.md)共用十八项读取操作。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
+网站和 [BuckyOS 开发版](m2.md)现有页面共用十八项读取操作。[M5.4](bitcoin.md) 在 Gateway 与 Worker 另提供四项可选 BTC 操作供 M5.5 使用。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
 
 ## 数据源与网络
 
@@ -28,7 +28,7 @@ M5.3 的[数据源管理](networks.md#app-自主数据源)只在 App 中开放�
 
 | 操作 | 请求 | 结果 |
 | --- | --- | --- |
-| `POST source-test` | 仅 `origin` | Worker 用固定的 `overview`、`blocks`、可选 `trends` 检测。返回网络身份、高度、能力、耗时、测试时间及同会话同地址的短时 `ticket` 和到期时间 `until` |
+| `POST source-test` | 仅 `origin` | Worker 用固定的 `overview`、`blocks`、可选 `trends` 检测。对声明 `bitcoin_version=1` 的来源，可在时间预算内另查一次 `bitcoin/status`。返回网络身份、高度、能力、耗时、测试时间及同会话同地址的短时 `ticket` 和到期时间 `until` |
 | `PUT source-settings` | `action=save`，`revision`、`id`、`label`、`origin`、`ticket`。新增时 `id=null` | 返回新目录。地址变化时替换 ID，重命名保留 ID |
 | `PUT source-settings` | `action=prefer` 或 `remove`，`revision` 与 `id` | 更改实例默认来源或移除自定义来源。版本不匹配返回 `409 SOURCES_CONFLICT`，默认来源受保护 |
 
@@ -70,6 +70,17 @@ M5.3 的[数据源管理](networks.md#app-自主数据源)只在 App 中开放�
 报告由网关对照规范区块核验，客户端再核对区块标识、父哈希、交易数、可用的矿工地址与 Gas 总量。核对 `issued_before_atoms + emission_atoms = issued_after_atoms`、矿工获得的增发和手续费分配总量。发行累计值不能用作流通量。
 
 逐笔接受最多 2000 笔交易，每笔哈希唯一，状态为 0 或 1。核对 `gas_used × effective_gas_price_atoms = fee_atoms = miner_fee_atoms + dao_fee_atoms` 和两类分账的全块合计。`miner_only` 的 Dividend 费用为零，`miner_and_dividend` 要求 `feeSplitPolicyVersion=1` 且 Dividend 地址非零。报告缺少全部扩展字段时只展示旧汇总，部分缺失、核对冲突或不支持的版本不能展示为已核对。
+
+### Bitcoin 主网浏览
+
+以 `overview.bitcoin_version=1` 发现[Bitcoin v1](bitcoin.md)能力。字段缺失或未知时保留原有页面，不发送新请求。可独立于关联索引启用。字段、错误、缓存及游标规则见[接口与分页](bitcoin.md#接口与分页)和[响应 Schema](bitcoin.schema.json)。
+
+| Worker 操作 | 参数 | Gateway 路径 | 内容 |
+| --- | --- | --- | --- |
+| `btc-status` | 无 | `/api/usdb/v1/bitcoin/status` | 规范链头、裁剪、交易索引 |
+| `btc-blocks` | 可选 `cursor` | `/api/usdb/v1/bitcoin/blocks` | 每页 10 个区块头 |
+| `btc-block` | `ref`，可选 `cursor` | `/api/usdb/v1/bitcoin/block/{ref}` | 区块和每页 25 个交易 ID |
+| `btc-tx` | `ref`，可选 `block,cursor` | `/api/usdb/v1/bitcoin/transactions/{ref}` | 已确认交易，输入、输出各 25 条 |
 
 ### 双链查询与续页
 

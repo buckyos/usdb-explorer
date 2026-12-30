@@ -451,6 +451,10 @@ python3 explorer/package_release.py --version 0.2.0 \
 
 [配置和验收说明](../docs/client/anchor-index.md)介绍测试网 Gateway 的增量索引、回填、双链反查和 Bitcoin Core 读取。默认不开启，继续使用现有公开 API 入口。基础模式需要私有 Indexer，读取 BTC 链头与普通 BTC 区块头需额外接入独立的 Bitcoin Core。
 
+## 可选 Bitcoin 浏览接口
+
+[Bitcoin v1 配置、契约与回退](../docs/client/bitcoin.md)说明如何接入独立的 Bitcoin Core，读取主网状态、最近区块、区块详情和已确认交易。`bitcoin.enabled` 默认关闭，与 `anchors.enabled` 独立。已有锚点读取账号需另行授权新增方法。无需向客户端开放 Core RPC。
+
 ## USDB 网络概览与矿工证
 
 本分支新增 `/usdb` 与 `/usdb/passes`。同机模式默认通过私有通道访问索引器 `127.0.0.1:28020`；

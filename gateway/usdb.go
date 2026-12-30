@@ -77,6 +77,25 @@ func (g *gateway) readRPCValue(ctx context.Context, method string, params any, t
 		return invalidResponse()
 	}
 	if envelope.Error != nil {
+		// Only explicitly enabled Core reads use this code space.
+		if bitcoinMethods[method] {
+			switch envelope.Error.Code {
+			case -5:
+				if method == "getrawtransaction" {
+					return &publicFailure{404, "BITCOIN_TX_NOT_FOUND"}
+				}
+				if method == "getblock" || method == "getblockheader" {
+					return &publicFailure{404, "BLOCK_NOT_FOUND"}
+				}
+			case -8:
+				if method == "getblockhash" {
+					return changed()
+				}
+			case -28:
+				return &publicFailure{503, "BITCOIN_NOT_READY"}
+			}
+			return &publicFailure{503, "BITCOIN_UNAVAILABLE"}
+		}
 		switch envelope.Error.Code {
 		case -32060:
 			return &publicFailure{404, "BLOCK_NOT_FOUND"}
@@ -319,6 +338,10 @@ func (g *gateway) usdb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resource := strings.TrimPrefix(r.URL.Path, "/api/usdb/v1/")
+	if strings.HasPrefix(resource, "bitcoin/") && !strings.HasPrefix(resource, "bitcoin/blocks/") {
+		g.serveBitcoin(w, r, strings.TrimPrefix(resource, "bitcoin/"))
+		return
+	}
 	q, err := parsePublicQuery(r)
 	if err != nil {
 		publicError(w, err)
@@ -572,6 +595,10 @@ func (g *gateway) overview(ctx context.Context) (any, error) {
 			"rpc_urls": wallet.RPC, "explorer_urls": wallet.Explorer, "icon_urls": wallet.Icons, "native_currency": wallet.Currency, "sourcedao_url": g.sourcedaoURL},
 		"chain":    map[string]any{"height": strconv.FormatUint(height, 10), "hash": head.Hash, "timestamp": strconv.FormatUint(timestamp, 10)},
 		"explorer": indexed, "indexer": indexer}
+	if g.bitcoin != nil {
+		// Discovery must not wait on Core or imply a healthy Bitcoin node.
+		result["bitcoin_version"] = 1
+	}
 	if g.anchors != nil {
 		s := g.anchors.snapshot()
 		if c := s.Coverage; c != nil && (c.Through > height || c.Through == height && c.Hash != head.Hash) {

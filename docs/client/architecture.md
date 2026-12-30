@@ -25,7 +25,9 @@ flowchart LR
   gateway --> stats["可选滚动统计 · 内存最多 120 块"]
   stats -->|串行核验| usdb
   gateway --> reverse["可选 SQLite 关联索引"]
-  gateway --> core["可选 Bitcoin Core 只读入口"]
+  gateway --> browser["可选 Bitcoin v1 浏览接口"]
+  browser --> core["私有 Bitcoin Core 只读入口"]
+  reverse -.-> core
 ```
 
 只有数据服务运营者需要维护链与索引。App 安装包包含本地页面和一个受限读取服务，不包含远端网页 iframe、链数据库或 USDBNode 管理服务。可在标准单容器模型验证，无需等待平台支持多容器。

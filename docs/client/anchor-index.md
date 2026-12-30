@@ -35,10 +35,12 @@ Bitcoin 页默认按 BTC 高度或 64 位无前缀哈希查引用。切换到「
 ```
 
 - `local-node` 仅接受 HTTP 回环地址，沿用私有套接字中继。`external` 需提供网关容器可达的 HTTPS origin。两者均不接受路径、URL 凭据、查询参数和片段。若只有节点内部私网端口，可先仅启用基础索引。
-- 由管理员单独提供一行 `用户名:密码` 格式的专用文件，使用绝对路径，限制宿主访问权限，并确保容器 UID/GID 65532 可读。只给专用账号授权 `getblockchaininfo`、`getblockhash` 和 `getblockheader`。网关启动时读取该文件，凭据更新后重新创建网关容器。Compose 中只保存文件路径，不复制凭据到运维 JSON、App 或发布包。不要使用矿工私钥、节点管理口令或通用钱包账号。
+- 由管理员单独提供一行 `用户名:密码` 格式的专用文件，使用绝对路径，限制宿主访问权限，并确保容器 UID/GID 65532 可读。仅使用锚点核验时，只给专用账号授权 `getblockchaininfo`、`getblockhash` 和 `getblockheader`。网关启动时读取该文件，凭据更新后重新创建网关容器。Compose 中只保存文件路径，不复制凭据到运维 JSON、App 或发布包。不要使用矿工私钥、节点管理口令或通用钱包账号。
 - 启用后网关挂载单独的 `anchor-data:/data` 卷，不增加宿主监听。源配置修改后按现有流程在维护窗口执行 `usdb-explorer down`、`usdb-explorer prepare --replace`、`usdb-explorer up` 和 `usdb-explorer check`。首次部署按原流程 prepare。以上步骤未在真实节点执行。
 - 在 `GET /api/usdb/v1/overview` 核对 `anchors.status`、`coverage.through` 和 `coverage.head`。常规 `check` 不验证完整回填或 BTC 绑定。数据源未提供 `anchors` 时检查配置、网关版本和是否已重建部署。旧客户端仍可忽略扩展字段。
 - 关闭时移除整个 `anchors` 对象，按相同流程更新。回退旧版前先移除该对象，旧版拒绝未知配置。保留卷后可以继续核对与回填。网络不匹配时拒绝复用。不要清空 PostgreSQL、钱包或水龙头卷。
+
+另需普通 BTC 区块与交易读取时，按 [Bitcoin v1 配置说明](bitcoin.md)显式启用 `bitcoin.enabled` 并调整专用权限。可复用此处的 Core 配置，不要配置两套来源。
 
 ## 一致性与成本
 

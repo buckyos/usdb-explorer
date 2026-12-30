@@ -1,0 +1,23 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-bitcoin-browse",
+  "type": "added",
+  "scopes": ["gateway", "explorer", "deployment", "documentation", "testing"],
+  "summary": "Gateway 可选提供 Bitcoin 主网状态、区块头、区块与已确认交易四项只读接口",
+  "details": [
+    "独立于 USDB 引用索引，默认关闭。网站和 BuckyOS App 根据概览中的版本标记识别能力，旧来源保留原有查询。App 可在添加来源时检测节点状态。",
+    "分页绑定区块哈希，规范链发生变化时要求重新查询。区分节点同步、历史裁剪、索引未就绪和缺失费用。已知区块哈希时可直接查块内交易。",
+    "使用固定读取方法、独立请求预算和有限的内存缓存。不会向浏览器开放 Bitcoin Core RPC。"
+  ],
+  "operator_actions": [
+    "升级后按常规流程执行 down、prepare --replace、up 和 check。需要 Bitcoin 浏览接口时，按 docs/client/bitcoin.md 配置 bitcoin.enabled 和专用 Core 账号，另行验收 bitcoin/status。",
+    "回退旧 CLI 前移除新增 bitcoin 配置节。原有 anchors 配置可保留。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

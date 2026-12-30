@@ -33,7 +33,7 @@ flowchart LR
 | --- | --- | --- |
 | USDB 链头 | `overview.chain` | 数据源观测的最新 USDB 区块 |
 | 浏览器索引 | `overview.explorer` | Blockscout 已覆盖的区块，可能落后 |
-| BTC 最新高度 | 可选的 Bitcoin Core | 通过同步与身份检查后取 `anchors.tip.blocks` |
+| BTC 最新高度 | 可选的 Bitcoin Core | [Bitcoin 浏览接口](bitcoin.md)取 `status.tip.height`。关联索引可另提供 `anchors.tip.blocks`，两次采样分别核验 |
 | BH 稳定高度 | `indexer.btc_stable_height` | Balance History 提供的稳定上限 |
 | 矿工证索引 | `indexer.btc_height` | USDB Indexer 已提交的 BTC 高度 |
 | 本块 BTC 锚点 | `economics.selector.btc_height` | USDB 出块时选择的历史高度，按哈希绑定 |

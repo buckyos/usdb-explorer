@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "USDB Explorer public Bitcoin v1 success projections",
+  "description": "One of four GET results. Client checks additionally bind identities, heights, amounts and pagination to the request.",
+  "type": "object",
+  "required": ["schema_version", "bitcoin_version", "network", "genesis", "updated_at", "tip"],
+  "properties": {
+    "schema_version": {"const": "usdb-explorer-public:v1"},
+    "bitcoin_version": {"const": 1},
+    "network": {"const": "btc-mainnet"},
+    "genesis": {"const": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"},
+    "updated_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "tip": {
+      "type": "object",
+      "required": ["height", "hash"],
+      "properties": {
+        "height": {"$ref": "#/$defs/uint32", "minimum": 1},
+        "hash": {"$ref": "#/$defs/hash"}
+      }
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/status"},
+    {"$ref": "#/$defs/blocks"},
+    {"$ref": "#/$defs/block"},
+    {"$ref": "#/$defs/transaction"}
+  ],
+  "$defs": {
+    "uint32": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "count": {"type": "integer", "minimum": 1, "maximum": 100000},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sats": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,15})$"},
+    "header": {
+      "type": "object",
+      "required": ["height", "hash", "time", "confirmations", "nTx"],
+      "properties": {
+        "height": {"$ref": "#/$defs/uint32"},
+        "hash": {"$ref": "#/$defs/hash"},
+        "time": {"$ref": "#/$defs/uint32", "minimum": 1},
+        "confirmations": {"type": "integer", "minimum": 1},
+        "nTx": {"$ref": "#/$defs/count"},
+        "previousblockhash": {"$ref": "#/$defs/hash"}
+      },
+      "if": {"properties": {"height": {"const": 0}}},
+      "then": {
+        "properties": {"hash": {"$ref": "#/properties/genesis"}},
+        "not": {"required": ["previousblockhash"]}
+      },
+      "else": {"required": ["previousblockhash"]}
+    },
+    "status": {
+      "required": ["pruned", "prune_height", "txindex"],
+      "properties": {
+        "pruned": {"type": "boolean"},
+        "txindex": {"enum": ["ready", "syncing", "disabled", "unavailable"]}
+      },
+      "if": {"properties": {"pruned": {"const": true}}},
+      "then": {"properties": {"prune_height": {"$ref": "#/$defs/uint32"}}},
+      "else": {"properties": {"prune_height": {"type": "null"}}}
+    },
+    "blocks": {
+      "required": ["items"],
+      "properties": {
+        "items": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"$ref": "#/$defs/header"}},
+        "next_cursor": {"type": "string", "pattern": "^[0-9a-f]{64}\\.[1-9][0-9]{0,9}\\.[1-9][0-9]{0,8}0$"}
+      }
+    },
+    "detail": {
+      "required": ["header", "offset", "size", "weight"],
+      "properties": {
+        "header": {"$ref": "#/$defs/header"},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 99975, "multipleOf": 25},
+        "size": {"type": "integer", "minimum": 1, "maximum": 4000000},
+        "weight": {"type": "integer", "minimum": 1, "maximum": 4000000}
+      }
+    },
+    "block": {
+      "$ref": "#/$defs/detail",
+      "required": ["txids"],
+      "properties": {
+        "total_fee_sats": {"$ref": "#/$defs/sats"},
+        "txids": {"type": "array", "minItems": 1, "maxItems": 25, "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
+        "next_cursor": {"type": "string", "pattern": "^[0-9a-f]{64}\\.[1-9][0-9]{1,4}$"}
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["type", "value_sats"],
+      "properties": {
+        "type": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "address": {"type": "string", "pattern": "^([13][1-9A-HJ-NP-Za-km-z]{24,34}|bc1[0-9a-z]{8,87})$"},
+        "value_sats": {"$ref": "#/$defs/sats"}
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": ["index"],
+      "properties": {
+        "index": {"$ref": "#/$defs/uint32"},
+        "coinbase": {"const": true},
+        "txid": {"$ref": "#/$defs/hash"},
+        "vout": {"$ref": "#/$defs/uint32"},
+        "prevout": {"$ref": "#/$defs/output"}
+      },
+      "oneOf": [{"required": ["coinbase"]}, {"required": ["txid", "vout"]}]
+    },
+    "transaction": {
+      "$ref": "#/$defs/detail",
+      "required": ["txid", "vsize", "input_count", "output_count", "coinbase", "output_sats", "inputs", "outputs"],
+      "properties": {
+        "txid": {"$ref": "#/$defs/hash"},
+        "vsize": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "input_count": {"$ref": "#/$defs/count"},
+        "output_count": {"$ref": "#/$defs/count"},
+        "coinbase": {"type": "boolean"},
+        "output_sats": {"$ref": "#/$defs/sats"},
+        "fee_sats": {"$ref": "#/$defs/sats"},
+        "inputs": {"type": "array", "maxItems": 25, "items": {"$ref": "#/$defs/input"}},
+        "outputs": {
+          "type": "array", "maxItems": 25,
+          "items": {"$ref": "#/$defs/output", "required": ["index"], "properties": {"index": {"$ref": "#/$defs/uint32"}}}
+        },
+        "next_cursor": {"type": "string", "pattern": "^[0-9a-f]{64}\\.[0-9a-f]{64}\\.[1-9][0-9]{1,4}$"}
+      }
+    }
+  }
+}
