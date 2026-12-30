@@ -1,0 +1,26 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-source-selection",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 网站和 App 支持核对网络身份与手动切换同网来源",
+  "details": [
+    "网络目录只开放已审核的 USDB 测试网，主网保持待开放。可配置最多三个同网备用来源，用户在当前标签页选择。",
+    "切换后返回概览并重新核验，撤下原来源的数据和分页位置。来源移除、断连或身份不符时提示用户，不自动切换。"
+  ],
+  "operator_actions": [
+    "如需启用备用来源，在网站配置同源只读代理与 usdb-mirrors 元数据，或在私有 App 组装时使用 --mirror。默认单来源部署无需更改。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

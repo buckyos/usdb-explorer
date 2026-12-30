@@ -1,7 +1,7 @@
 """Synthetic public Explorer records and authenticated local test transport."""
 
 import base64
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -206,7 +206,7 @@ def running(server):
 
 
 @contextmanager
-def local_tls(folder):
+def local_tls(folder, *, mirror=False):
     """Use the real pinned TLS connection, substituting only the resolver and test trust root."""
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -237,9 +237,16 @@ def local_tls(folder):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
     client = ssl.create_default_context(cafile=str(cert))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
-    server.seen, server.data = [], records()
-    with running(server), patch.object(source, "public_ips", return_value=[source.ipaddress.ip_address("127.0.0.1")]), \
-            patch.object(source.ssl, "create_default_context", return_value=client):
+    with ExitStack() as stack:
+        def serve():
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            server.seen, server.data = [], records()
+            return stack.enter_context(running(server))
+
+        server = serve()
+        if mirror:
+            server.mirror = serve()
+        stack.enter_context(patch.object(source, "public_ips", return_value=[source.ipaddress.ip_address("127.0.0.1")]))
+        stack.enter_context(patch.object(source.ssl, "create_default_context", return_value=client))
         yield server, ORIGIN + ":" + str(server.server_port)

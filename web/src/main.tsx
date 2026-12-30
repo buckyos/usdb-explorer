@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { ArrowLeftRight, ArrowRight, Bitcoin, Box, ChevronDown, Link2, RefreshCw, Search } from "lucide-react"
+import { ArrowLeftRight, ArrowRight, Bitcoin, Box, Link2, RefreshCw, Search } from "lucide-react"
 import { app, address, hash, height, identity, load, overview, passId, ReadError, bitcoinRef,
   type Block, type Detail, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
 import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
 import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
+import {NetworkPicker, PublicLink} from "./network-tools"
+import {activeNetwork, preference, rememberSource} from "./networks"
 import {Trends} from "./trends"
 import {ChainLists, callsLink} from "./lists"
 import {Favorites, Follow} from "./favorites"
@@ -13,13 +15,16 @@ import illustration from "./blocks.svg"
 import "./style.css"
 
 const messages: Record<string, string> = {
+  NETWORK_UNAVAILABLE: "该链接的网络尚未开放或已停用，请核对网络后再查询。",
+  INVALID_DIRECTORY: "来源目录配置无效，请联系管理员。",
+  SOURCE_UNKNOWN: "此来源已不可用，请打开网络与数据源，重新选择来源。",
   LOGIN_REQUIRED: "BuckyOS 会话已失效，请从桌面重新登录后再试。",
   OWNER_REQUIRED: "请使用当前应用实例所有者的 BuckyOS 会话。",
   AUTH_UNAVAILABLE: "暂时无法验证 BuckyOS 会话。",
   BUSY: "当前服务繁忙，请稍后重试。",
   SOURCE_DENIED: "数据源地址不符合公开网络策略，请联系应用管理员。",
   INDEX_UNAVAILABLE: "浏览器索引尚不可用，暂时无法查询详情。",
-  NETWORK_MISMATCH: "数据源与预期测试网身份不符，已停止展示。",
+  NETWORK_MISMATCH: `数据源不属于当前网络（${activeNetwork.name}），已停止展示。`,
   CHAIN_IDENTITY_UNAVAILABLE: "数据源暂时无法核验链身份。",
   CHAIN_CONFLICT: "同一高度的区块哈希不一致，已暂停展示。",
   RECHECK_HEAD: "浏览器索引高于当前链头，等待重新核对。",
@@ -59,7 +64,7 @@ const current = () => !location.hash ? "" :
 type Data = {view: Overview, page: Page}
 type State = {route: string, data?: Data, code?: string, source?: string}
 
-function useReader(route: string) {
+function useReader(route: string, sourceId: string) {
   const [state, set] = useState<State>({route})
   const [attempt, reload] = useState(0)
   useEffect(() => {
@@ -87,8 +92,9 @@ function useReader(route: string) {
       const signal = cancel.signal
       let source: string | undefined
       try {
-        if (route === "invalid") throw new ReadError("INVALID_QUERY")
-        const view = await overview(signal)
+        if (route === "invalid") throw new ReadError("NETWORK_UNAVAILABLE")
+        const scope = {sourceId, signal}
+        const view = await overview(scope)
         const auth = view.auth
         if (signal.aborted) return
         source = auth.source
@@ -103,7 +109,7 @@ function useReader(route: string) {
         }
         // After resolving a height, retries and shared links must use that exact block.
         const target = replay || /^(btc|passes)\//.test(route) ? current() : route
-        const page = await load(target, view, signal)
+        const page = await load(target, view, scope)
         if (signal.aborted) return
         const block = page.details?.[0]
         if (replay && block?.kind === "block" && current() === target) {
@@ -150,7 +156,7 @@ function useReader(route: string) {
       window.clearTimeout(expiry)
       document.removeEventListener("visibilitychange", visible)
     }
-  }, [route, attempt])
+  }, [route, attempt, sourceId])
   return {state: state.route === route ? state : {route}, retry: () => {set({route}); reload(n => n + 1)}}
 }
 
@@ -169,7 +175,7 @@ function SearchBox({bitcoin = false, indexed}: {bitcoin?: boolean, indexed: bool
   const hint = target && {block: "USDB 区块", address: "USDB 地址", search: "交易或区块", pass: "矿工证", anchor: "查询区块锚点", btc:"Bitcoin 区块与 USDB 引用"}[target]
   return <section className={"hero" + (bitcoin ? " bitcoin" : "")}>
     <div className="hero-content">
-      <span className="eyebrow">{bitcoin ? "Bitcoin 主网 · USDB 测试网关联" : "USDB 测试网 · Chain ID " + identity.chain_id}</span>
+      <span className="eyebrow">{bitcoin ? "Bitcoin 主网 · " + activeNetwork.name + "关联" : activeNetwork.name + " · Chain ID " + identity.chain_id}</span>
       <h1>{bitcoin ? "探索 Bitcoin 与 USDB" : "探索 USDB 网络"}</h1>
       {bitcoin && indexed && <div className="switch" aria-label="查询方向">
         {[true,false].map(b => <button key={String(b)} aria-pressed={reverse === b}
@@ -220,7 +226,7 @@ function Metrics({view}: {view: Overview}) {
     synced ? "已追上链头" : "索引落后"
   return <div className="twins">
     <section className="panel">
-      <div className="section"><h2><Box/>USDB 测试网</h2><span className={synced ? "pill" : "warn"}>{status}</span></div>
+      <div className="section"><h2><Box/>{activeNetwork.name}</h2><span className={synced ? "pill" : "warn"}>{status}</span></div>
       <div className="numbers">
         <div>USDB 链头<strong>{format(view.head)}</strong></div>
         <div>浏览器索引<strong>{count(view.indexed)}</strong></div>
@@ -251,7 +257,7 @@ function Anchor({block, page, indexed}: {block: Block, page: Page, indexed: bool
         <div className="anchor-path">
           <div><span>Bitcoin 主网</span><strong>#{format(a.height)}</strong></div>
           <Link2 aria-label="历史状态关联"/>
-          <div><span>USDB 测试网</span><strong>#{format(block.height)}</strong></div>
+          <div><span>{activeNetwork.name}</span><strong>#{format(block.height)}</strong></div>
         </div>
         <Info rows={[["锚点复用年龄", format(a.age) + " 个 USDB 区块" + (a.age === "0" ? " · 首次使用" : "")],
           ["所选矿工证", <CopyValue value={a.id}/>], ["锚点策略", "v1 · 节点已核对本块经济报告"]]}/>
@@ -430,11 +436,35 @@ function ChainPage({data, route}: {data: Data, route: string}) {
   </>
 }
 
-function Explorer() {
-  const [route, navigate] = useState(current)
-  const network = useRef<HTMLDialogElement>(null)
+function Client() {
+  const [id, choose] = useState(preference)
+  const [temporary, setTemporary] = useState(false)
+  function select(next: string) {
+    setTemporary(!rememberSource(next))
+    history.replaceState(null, "", prefix)
+    window.scrollTo(0, 0)
+    choose(next)
+  }
+  return <Explorer key={id} sourceId={id} select={select} temporary={temporary}/>
+}
+
+// A back navigation may revisit a cursor produced by another source.
+function activeRoute(sourceId: string) {
+  const route = current()
+  if (history.state?.sourceId !== undefined && history.state.sourceId !== sourceId) {
+    const first = route.split("?")[0]
+    history.replaceState(null, "", route === "invalid" ? location.href : prefix + first)
+    return first
+  }
+  if (route.includes("?") && !history.state?.sourceId)
+    history.replaceState({...history.state, sourceId}, "")
+  return route
+}
+
+function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id: string) => void, temporary: boolean}) {
+  const [route, navigate] = useState(() => activeRoute(sourceId))
   const restore = useRef<number | null>(null)
-  const {state, retry} = useReader(route)
+  const {state, retry} = useReader(route, sourceId)
   const saved = route === "saved"
   const [reload, refresh] = useState(0)
   useEffect(() => {
@@ -447,7 +477,7 @@ function Explorer() {
       if (!link || !link.hash.startsWith(prefix)) return
       // Keep the first page pinned when following a row or a continuation from the live ranking.
       const back = current() === "passes" ? link.getAttribute("data-return") : null
-      history.replaceState({...history.state, y: window.scrollY}, "", back ?? location.href)
+      history.replaceState({...history.state, sourceId, y: window.scrollY}, "", back ?? location.href)
       if (link.hasAttribute("data-next")) {
         nextPage = {previous: true, rankOffset: link.getAttribute("data-rank-offset") ?? undefined}
         if (link instanceof HTMLAnchorElement && link.dataset.total) {
@@ -457,10 +487,11 @@ function Explorer() {
       }
     }
     function change() {
-      if (nextPage) history.replaceState(nextPage, "")
+      if (nextPage) history.replaceState({...nextPage, sourceId}, "")
       nextPage = undefined
+      const target = activeRoute(sourceId)
       restore.current = history.state?.y ?? 0
-      navigate(current())
+      navigate(target)
     }
     document.addEventListener("click", remember)
     window.addEventListener("hashchange", change)
@@ -469,7 +500,7 @@ function Explorer() {
       document.removeEventListener("click", remember)
       window.removeEventListener("hashchange", change)
     }
-  }, [])
+  }, [sourceId])
   function restorePosition() {
     if (restore.current === null) return
     document.querySelector("main")?.focus({preventScroll: true})
@@ -484,19 +515,21 @@ function Explorer() {
     ["anchor", "btc"].includes(section) ? "bitcoin" :
     ["pass", "history"].includes(section) ? "passes" :
     section === "address" ? "accounts" : section === "block" ? "blocks" : section === "transaction" ? "transactions" : section
-  const source = saved ? (app ? "当前应用的私有存储" : "当前浏览器") : state.source ?? "等待连接"
+  const source = saved ? (app ? "当前应用的私有存储" : "当前浏览器") :
+    state.source ?? (state.code ? "尚未核对" : "等待连接")
   return <>
     <header><div className="wrap bar">
       <a className="brand" href={prefix}><img width={34} height={34} src={logo} alt=""/>USDB Explorer</a>
       <Navigation active={active} key={route}/>
-      <button className="network" onClick={() => network.current?.showModal()} aria-haspopup="dialog">
-        <b className={saved ? "local" : state.data ? "" : "paused"}/>USDB 测试网<ChevronDown/>
-      </button>
+      <NetworkPicker id={sourceId} view={state.data?.view} saved={saved} select={select}/>
     </div></header>
     <div className="wrap">
-      <aside><span>{app ? "BuckyOS App" : "公开网站"} · {saved ? "个人收藏" : "只读"}</span>
-        {route && <a href={prefix}>返回概览</a>}
+      <aside><span>{app ? "BuckyOS App" : "公开网站"} · {saved ? "个人收藏" : "只读"}
+          {!saved && sourceId && sourceId !== "default" && <b className="source-badge">{sourceId}</b>}</span>
+        {route && <a href={prefix}>{route === "invalid" ? "进入" + activeNetwork.name : "返回概览"}</a>}
+        {state.data && <PublicLink route={route} {...state.data}/>}
         <button onClick={saved ? () => refresh(n => n+1) : retry}><RefreshCw/>刷新</button></aside>
+      {temporary && <p className="warning">无法保存来源选择，重新加载后请核对来源。</p>}
       <main tabIndex={-1}>{saved ? <Favorites key={reload} onReady={restorePosition}/> : state.code ?
         <>{route === "passes" && state.code === "NOT_FOUND" && <Lookup/>}
         <section role="alert" className="notice"><h1>暂时无法展示</h1>
@@ -514,14 +547,7 @@ function Explorer() {
       </main>
       <footer><span>来源 · {source}</span><span>{state.data && date(state.data.view.updated)}</span></footer>
     </div>
-    <dialog ref={network} aria-label="网络与数据源">
-      <div className="section"><h2>网络与数据源</h2><button onClick={() => network.current?.close()}>关闭</button></div>
-      <div className="choice">USDB 测试网 <span>已选择</span></div>
-      <button className="choice" disabled>USDB 主网 <span>待开放</span></button>
-      <Info rows={[["来源", source], ["预期网络", identity.bundle_id], ["Chain ID", identity.chain_id],
-        ["创世哈希", identity.genesis_hash], ["Bitcoin 网络", "主网 · 只读"]]}/>
-    </dialog>
   </>
 }
 
-createRoot(document.getElementById("root")!).render(<Explorer/>)
+createRoot(document.getElementById("root")!).render(<Client/>)

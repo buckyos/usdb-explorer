@@ -1,0 +1,125 @@
+import {useEffect, useRef, useState} from "react"
+import {Check, ChevronDown, ClipboardCheck, Globe, Link2, Server} from "lucide-react"
+import {activeNetwork, app, identity, networks, type Directory} from "./networks"
+import {readDirectory, snapshotPath, type Overview, type Page} from "./read"
+import {Info, format, prefix} from "./shared"
+
+type PickerProps = {
+  id: string, view?: Overview, saved: boolean, select: (id: string) => void
+}
+
+export function NetworkPicker({id, view, saved, select}: PickerProps) {
+  const [open, setOpen] = useState(false)
+  const [fallback, setFallback] = useState<Directory>()
+  const [failed, setFailed] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const directory = view?.auth.directory ?? fallback
+  const connected = !!view
+
+  useEffect(() => {
+    if (!open || connected) return
+    // The local policy must remain reachable even when the selected upstream is offline.
+    const controller = new AbortController()
+    let expiry: number
+    const fail = () => {setFailed(true); setFallback(undefined)}
+    readDirectory(controller.signal).then(auth => {
+      if (controller.signal.aborted) return
+      if (app) {
+        const ms = auth.expires - Date.now()
+        if (ms <= 0) return fail()
+        expiry = window.setTimeout(fail, Math.min(ms, 2147483647))
+      }
+      setFallback(auth.directory)
+    }).catch(() => {if (!controller.signal.aborted) fail()})
+    return () => {
+      controller.abort()
+      window.clearTimeout(expiry)
+      setFallback(undefined)
+    }
+  }, [open, connected])
+
+  return <>
+    <button className="network" onClick={() => {
+      setFailed(false)
+      setOpen(true)
+      dialog.current?.showModal()
+    }} aria-haspopup="dialog" title="网络与数据源">
+      <b className={saved ? "local" : view ? "" : "paused"}/>{activeNetwork.name}<ChevronDown/>
+    </button>
+    <dialog ref={dialog} className="directory" aria-label="网络与数据源" onClose={() => setOpen(false)}>
+      <div className="section"><h2><Globe/>网络与数据源</h2><button onClick={() => dialog.current?.close()}>关闭</button></div>
+      <div className="network-tabs">{networks.map(item => item === activeNetwork ?
+        <div className="choice" key={item.name}>{item.name}<Check aria-label="已选择"/></div> :
+        <button className="choice" key={item.name} disabled>{item.name}<small>待开放</small></button>)}</div>
+      <div className="section"><h2><Server/>数据源</h2>
+        <span className={view ? "pill" : "warn"}>{saved ? "收藏独立存储" : view ? "身份已核对" : "尚未核对"}</span>
+      </div>
+      {directory ? <>
+        {directory.sources.map(item => <button className="source-option" key={item.id}
+          aria-pressed={item.id === id} disabled={item.id === id} onClick={() => select(item.id)}>
+          <span>{item.id === "default" ? "默认来源" : item.id}<small>{item.origin}</small></span>
+          {item.id === id ? <span>使用中</span> : <span>切换</span>}
+        </button>)}
+        <small>{directory.sources.length === 1 ? "此版本只配置了一个来源。" : "手动切换后返回概览并重新核验。仅在本标签页生效。"}</small>
+        {view && <p>链头 #{format(view.head)}　·　{view.indexed ? "已索引 #" + format(view.indexed) : "索引不可用"}</p>}
+      </> : <small role="status">{failed ? "无法加载来源目录，请核对配置或重新登录。" : "正在读取来源目录…"}</small>}
+      <details><summary>核对网络标识</summary>
+        <Info rows={[["预期网络", identity.bundle_id], ["Chain ID", identity.chain_id],
+          ["创世哈希", identity.genesis_hash], ["Bitcoin 网络", "主网 · 只读"]]}/>
+      </details>
+      <small>公开分享站点 · {directory?.publicBase ?? "未配置"}</small>
+    </dialog>
+  </>
+}
+
+// Construct every public identifier from validated output. Never copy the current URL.
+function objectPath(route: string, page: Page) {
+  if (page.bitcoin) return "btc/" + page.bitcoin.id
+  if (page.events) return "history/" + page.events.id + "/" + snapshotPath(page.events)
+  if (page.pass) return "pass/" + page.pass.id + "/" + snapshotPath(page.pass)
+  if (page.candidates) return "passes/" + snapshotPath(page.candidates)
+  const item = page.callSubject ?? (page.details?.length === 1 && !page.partial ? page.details[0] : null)
+  if (!item) return
+  if (item.kind === "block") {
+    const kind = route.startsWith("anchor/") ? "anchor" : route.startsWith("economics/") ? "economics" : "block"
+    return kind + "/" + item.id
+  }
+  return (item.kind === "tx" ? "transaction/" : "address/") + item.id.toLowerCase() +
+    (page.callSubject ? "/internal-transactions" : "")
+}
+
+export function PublicLink({route, page, view}: {route: string, page: Page, view: Overview}) {
+  const path = objectPath(route, page)
+  if (!path) return null
+  const base = view.auth.directory.publicBase
+  return <Share key={String(base) + path} path={path} base={base} expires={view.auth.expires}/>
+}
+
+function Share({path, base, expires}: {path: string, base: string | null, expires: number}) {
+  const [copied, setCopied] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [manual, setManual] = useState("")
+  async function copy() {
+    if (app && Date.now() >= expires) return
+    if (!base) return dialog.current?.showModal()
+    const value = base + prefix + path
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+    } catch {
+      setManual(value)
+      dialog.current?.showModal()
+    }
+  }
+  return <>
+    <button className="share" aria-label={base ? "复制公开链接" : "公开链接未配置"} onClick={copy} onBlur={() => setCopied(false)}>
+      {copied ? <ClipboardCheck/> : <Link2/>}<span aria-live="polite">{!base ? "公开链接未配置" : copied ? "已复制公开链接" : "复制公开链接"}</span>
+    </button>
+    <dialog className="public-link" aria-label="公开链接" ref={dialog}>
+      <div className="section"><h2>公开链接</h2><button onClick={() => dialog.current?.close()}>关闭</button></div>
+      {base ? <><small>当前环境无法写入剪贴板，请手动复制。</small>
+        <textarea readOnly rows={5} value={manual} onFocus={event => event.target.select()} aria-label="公开链接地址"/></> :
+        <small>尚未配置公开分享站点，无法生成公开链接。</small>}
+    </dialog>
+  </>
+}

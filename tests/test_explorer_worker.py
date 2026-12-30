@@ -26,6 +26,8 @@ import favorites
 import main as worker
 
 PREFIX = source.PREFIX
+PUBLIC = "https://public.example.test/preview/"
+OVERVIEW = "/api/usdb/v1/overview"
 
 
 class PolicyTest(unittest.TestCase):
@@ -97,6 +99,22 @@ class PolicyTest(unittest.TestCase):
             replies = [(0, 0, 0, "", ("1.1.1.1", 443)), (0, 0, 0, "", (ip, 443))]
             with patch.object(socket, "getaddrinfo", return_value=replies), self.assertRaises(source.Fault):
                 source.public_ips("example.test", 443)
+
+    def test_release_directory(self):
+        self.assertEqual(source.directory(POLICY), {"default": POLICY["origin"]})
+        address = "https://west.example.test"
+        policy = dict(POLICY, public_base=PUBLIC, mirrors={"west": address})
+        self.assertEqual(source.directory(policy)["west"], address)
+        for mirrors in ({"default": address}, {"bad/id": address}, {"a": "http://other.test"},
+                        {"west": address, "east": address + ":443"}, {"west": POLICY["origin"]}, [],
+                        {f"n{i}": f"https://node{i}.test" for i in range(4)}):
+            with self.subTest(mirrors=mirrors), self.assertRaises(source.Fault):
+                source.directory(dict(policy, mirrors=mirrors))
+        for base in (PUBLIC[:-1], PUBLIC + "../", PUBLIC + "//", PUBLIC + "?token=a", PUBLIC + "#/saved",
+                     "https://user@public.test/", "http://public.test/", "https://10.0.0.1/",
+                     "https://public.test:443/", "https://private.local/", "https://" + HOST + "/", "https://" + ZONE + "/"):
+            with self.subTest(base=base), self.assertRaises(source.Fault):
+                source.directory(dict(policy, public_base=base))
 
     def test_targets(self):
         for path in ("overview?foo=1", "blocks?type=invalid", "transactions?filter=pending",
@@ -364,11 +382,17 @@ class IntegrationTest(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        self.upstream, self.origin = stack.enter_context(local_tls(tmp))
+        multiple = self._testMethodName in ("test_directory", "test_network_and_links")
+        self.upstream, self.origin = stack.enter_context(local_tls(tmp, mirror=multiple))
+        policy = dict(POLICY, origin=self.origin)
+        if multiple:
+            self.mirror = self.upstream.mirror
+            self.west = POLICY["origin"] + ":" + str(self.mirror.server_port)
+            policy.update(mirrors={"west": self.west}, public_base=PUBLIC)
         self.verify = Mock(return_value=True)
         (tmp / "index.html").write_text("Explorer")
         web = ROOT / "web/dist-buckyos"
-        server = worker.create(("127.0.0.1", 0), {**POLICY, "origin": self.origin},
+        server = worker.create(("127.0.0.1", 0), policy,
                                INSTANCE, self.verify, web if web.is_dir() else tmp, tmp / "private")
         (tmp / "private").mkdir()
         self.app = stack.enter_context(running(server))
@@ -425,6 +449,32 @@ class IntegrationTest(unittest.TestCase):
         self.app.favorites.root = None
         self.assertEqual(self.call("favorites")[1]["error"]["code"], "FAVORITES_UNAVAILABLE")
         self.assertEqual(self.call("overview")[0], 200)
+
+    def test_directory(self):
+        self.assertEqual(self.call("/client/v1/session", headers={"Cookie": ""})[0], 401)
+        directory = self.call("/client/v1/session")[1]
+        self.assertEqual(directory["public_base"], PUBLIC)
+        self.assertEqual(directory["sources"], [{"id": "default", "origin": self.origin},
+                                                {"id": "west", "origin": self.west}])
+        for target in ("sources/default/overview", "sources/missing/overview", "sources/w%65st/overview",
+                       "sources/west/../overview", "sources/west/favorites", "sources/west/session",
+                       "sources/west/overview?url=http://evil", "sources/west/sources/west/overview"):
+            with self.subTest(target=target):
+                self.assertIn(self.call(target)[0], (400, 404))
+        self.assertEqual(self.call("sources/west/favorites", method="PUT")[0], 405)
+        self.assertFalse(self.upstream.seen or self.mirror.seen)
+        self.assertEqual(self.call()[1]["client_session"]["source_id"], "default")
+        self.mirror.data[OVERVIEW] = dict(HEAD, network=dict(NETWORK, genesis_hash=TX))
+        self.assertEqual(self.call("sources/west/block?ref=154516")[1]["error"]["code"], "NETWORK_MISMATCH")
+        self.assertEqual([path for path, _ in self.mirror.seen], [OVERVIEW])
+        self.mirror.data[OVERVIEW] = HEAD
+        session = self.call("sources/west/overview")[1]["client_session"]
+        self.assertEqual((session["source"], session["source_id"]), (self.west, "west"))
+        self.assertEqual(self.call("sources/west/block?ref=154516")[1]["hash"], HASH)
+        self.assertEqual(len(self.upstream.seen), 1)
+        for path, headers in self.mirror.seen:
+            self.assertTrue(path.startswith("/api/"))
+            self.assertTrue({"cookie", "origin", "referer", "authorization"}.isdisjoint(k.lower() for k in headers))
 
     def test_authentication(self):
         self.assertEqual(self.call("/client/v1/session")[1]["source"], self.origin)
@@ -606,16 +656,23 @@ main.main()
 
     @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
     def test_desktop_and_web(self):
+        self.browsers()
+
+    @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
+    def test_network_and_links(self):
+        self.browsers(directory=True)
+
+    def browsers(self, directory=False):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as driver:
             browser = driver.chromium.launch(executable_path=os.environ["EXPLORER_CHROMIUM"], timeout=10000)
             try:
                 for mode in ("app", "website"):
-                    self.review(browser, mode)
+                    self.review(browser, mode, directory)
             finally:
                 browser.close()
 
-    def review(self, browser, mode):
+    def review(self, browser, mode, directory):
         context = browser.new_context(viewport={"width": 538, "height": 346})
         page = context.new_page()
         page.set_default_timeout(5000)
@@ -645,20 +702,31 @@ main.main()
                     route.fulfill(status=response.status, body=response.read(), headers=dict(response.getheaders()))
                 finally:
                     conn.close()
-            elif path.startswith("/api/"):
+            elif path.startswith(("/api/", "/sources/west/api/")):
                 self.assertNotIn("cookie", request.all_headers())
-                payload = self.upstream.data.get(path)
+                backend = self.mirror if path.startswith("/sources/") else self.upstream
+                payload = backend.data.get(path.removeprefix("/sources/west"))
                 status, body = payload if isinstance(payload, tuple) else (200 if payload else 404, payload)
                 route.fulfill(status=status, json=body or {})
             else:
                 self.assertTrue(path.startswith("/preview/assets/") or path == "/preview/")
                 path = path.removeprefix("/preview")
-                route.fulfill(path=ROOT / "web/dist" / ("index.html" if path == "/" else path[1:]))
+                if directory and path == "/":
+                    index = (ROOT / "web/dist/index.html").read_text()
+                    config = f'<meta name="usdb-mirrors" content="west"><meta name="usdb-public-base" content="{PUBLIC}">'
+                    route.fulfill(content_type="text/html", body=index.replace("</head>", config + "</head>"))
+                else:
+                    route.fulfill(path=ROOT / "web/dist" / ("index.html" if path == "/" else path[1:]))
 
         page.route("**/*", proxy)
         page.goto(base + ("/" if mode == "app" else "/preview/"))
         page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 3)
+        if directory:
+            self.review_network(page, requests, mode)
+            context.close()
+            self.assertEqual(errors, [])
+            return
         self.assertNotIn("模拟", page.locator("body").inner_text())
         for width in (320, 390, 538, 960, 1280):
             page.set_viewport_size({"width": width, "height": 346 if width == 538 else 850})
@@ -690,6 +758,9 @@ main.main()
         page.get_by_text("第一页", exact=True).click()
         page.get_by_text("#154,516", exact=True).click()
         page.get_by_text("块内交易", exact=True).wait_for()
+        page.get_by_role("button", name="公开链接未配置").click()
+        page.get_by_text("尚未配置公开分享站点", exact=False).wait_for()
+        page.get_by_role("dialog").get_by_text("关闭").click()
         self.assertFalse(any("economics" in path for path in requests))
         self.app.tokens = 24
         page.get_by_text("Bitcoin 锚点", exact=True).click()
@@ -754,6 +825,189 @@ main.main()
             self.verify.return_value = True
         context.close()
         self.assertEqual(errors, [])
+
+    def review_network(self, page, requests, mode):
+        site = page.url.split("#")[0]
+        prefix = "#/" + NETWORK["bundle_id"] + "/"
+        root = site + prefix
+        picker = page.locator("button.network")
+        options = page.locator(".source-option")
+        west = options.filter(has_text="west")
+        default = options.filter(has_text="默认来源")
+        mirror = PREFIX + "sources/west/" if mode == "app" else "/sources/west/api/"
+        folder = os.getenv("EXPLORER_SCREENSHOTS")
+        self.mirror.data[OVERVIEW] = dict(HEAD, network=dict(NETWORK, chain_id="1"))
+        self.app.tokens = 24
+        picker.click()
+        self.assertTrue(page.get_by_role("button", name="USDB 主网", exact=False).is_disabled())
+        self.assertTrue(default.is_disabled())
+        for width in (320, 538, 1024):
+            page.set_viewport_size({"width": width, "height": 346 if width == 538 else 820})
+            self.assertTrue(page.locator(".directory").evaluate("e => e.scrollWidth <= e.clientWidth"))
+            if folder:
+                page.screenshot(path=str(Path(folder) / f"{mode}-directory-{width}.png"))
+        before = len(requests)
+        west.click()
+        page.get_by_text("数据源不属于当前网络（USDB 测试网），已停止展示。", exact=True).wait_for()
+        self.assertNotIn("154,516", page.locator("body").inner_text())
+        def reads(paths):
+            return [p for p in paths if p.startswith(("/api/", "/client/", "/sources/"))]
+        self.assertEqual(reads(requests[before:]), [mirror + ("overview" if mode == "app" else "usdb/v1/overview")])
+        self.mirror.data[OVERVIEW] = (503, {"error": {"code": "SOURCE_UNAVAILABLE"}})
+        page.reload()
+        page.get_by_text("暂时无法连接数据源", exact=False).wait_for()
+        self.assertEqual(len([p for p in requests[before:] if p.startswith(mirror)]), 2)
+        self.assertNotIn("154,516", page.locator("body").inner_text())
+        picker.click()
+        default.click()
+        page.get_by_text("探索 USDB 网络", exact=True).wait_for()
+        self.assertEqual(page.url, root)
+        self.mirror.data[OVERVIEW] = dict(HEAD, anchors=ANCHORS)
+        self.mirror.data[PINNED] = CANDIDATES
+        self.mirror.data[LAST] = LAST_PAGE
+        self.app.tokens = 24
+        page.goto(root + "address/" + ADDRESS)
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("转出 · 待打包", exact=True).wait_for()
+        page.get_by_text("返回概览", exact=True).click()
+        page.get_by_text("探索 USDB 网络", exact=True).wait_for()
+        picker.click()
+        west.click()
+        page.get_by_text("#967,967", exact=True).wait_for()
+        self.assertIsNone(page.evaluate("history.state"))
+        page.go_back()
+        page.get_by_text("转出 · 执行成功", exact=True).wait_for()
+        self.assertEqual(page.url, root + "address/" + ADDRESS)
+        page.reload()
+        page.get_by_text("转出 · 执行成功", exact=True).wait_for()
+        self.assertIn("west", page.locator("aside").inner_text())
+        self.assertNotIn("west", page.url)
+
+        page.evaluate("""() => {
+          Object.defineProperty(navigator, "clipboard", {value: {
+            writeText: async value => {window.copied = value}
+          }})
+        }""")
+        share = page.get_by_role("button", name="复制公开链接", exact=True)
+        links = {}
+
+        def copied(expected):
+            share.wait_for()
+            before = len(requests)
+            share.click()
+            links[expected] = page.evaluate("window.copied")
+            self.assertEqual(links[expected], PUBLIC + prefix + expected)
+            self.assertEqual(reads(requests[before:]), [])
+
+        start = len(requests)
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("转出 · 待打包", exact=True).wait_for()
+        copied("address/" + ADDRESS.lower())
+        snapshot = "/".join(["967957", STATE["system_state_id"], STATE["snapshot_id"], BTC_HASH])
+        for route, expected in [
+                ("block/154516", "block/" + HASH), ("anchor/154516", "anchor/" + HASH),
+                ("economics/154516", "economics/" + HASH), ("search/" + TX, "transaction/" + TX),
+                ("address/" + ADDRESS + "/internal-transactions", "address/" + ADDRESS.lower() + "/internal-transactions"),
+                ("btc/967957", "btc/" + BTC_HASH), ("pass/" + PASS, "pass/" + PASS + "/" + snapshot),
+                ("history/" + PASS + "/" + snapshot, "history/" + PASS + "/" + snapshot),
+                ("passes/" + snapshot + "?cursor=" + LAST.split("&cursor=")[-1], "passes/" + snapshot)]:
+            self.app.tokens = 24
+            with self.subTest(mode=mode, route=route[:20]):
+                page.goto(root + route)
+                copied(expected)
+        self.assertTrue(all(p.startswith(mirror) for p in reads(requests[start:])))
+        if mode == "app":
+            self.review_anonymous_links(page.context.browser, links, snapshot)
+        page.set_viewport_size({"width": 320, "height": 760})
+        page.goto(root + "block/154516")
+        page.get_by_text("块内交易", exact=True).wait_for()
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.evaluate("() => {navigator.clipboard.writeText = () => Promise.reject()}")
+        share.click()
+        manual = page.get_by_label("公开链接地址")
+        self.assertEqual(manual.input_value(), PUBLIC + prefix + "block/" + HASH)
+        if folder:
+            page.screenshot(path=str(Path(folder) / f"{mode}-manual.png"))
+        page.get_by_role("dialog").get_by_text("关闭").click()
+        page.goto(root + "saved")
+        page.locator("main").get_by_text("个人收藏", exact=True).first.wait_for()
+        self.assertFalse(share.count())
+        before = len(requests)
+        page.goto(site + "#/usdb-mainnet-v1/address/" + ADDRESS)
+        page.get_by_text("该链接的网络尚未开放或已停用", exact=False).wait_for()
+        self.assertEqual(reads(requests[before:]), [])
+        self.assertFalse(share.count())
+
+        # A delayed mirror reply must never replace the newly selected source.
+        self.app.tokens = 24
+        page.set_viewport_size({"width": 1024, "height": 820})
+        held = []
+        def pause(route):
+            held.append(route)
+        match = "**/sources/west/**/overview" if mode == "website" else "**/sources/west/overview"
+        page.route(match, pause)
+        with page.expect_request(lambda req: req.url.endswith("/overview")):
+            page.goto(root)
+        picker.click()
+        default.click()
+        page.get_by_text("探索 USDB 网络", exact=True).wait_for()
+        self.assertEqual(len(held), 1)
+        held[0].fulfill(status=503, json={"error": {"code": "SOURCE_UNAVAILABLE"}})
+        page.unroute(match, pause)
+        page.wait_for_timeout(100)
+        self.assertTrue(page.get_by_text("探索 USDB 网络", exact=True).is_visible())
+        self.assertNotIn("west", page.locator("aside").inner_text())
+
+        # A retired preference cannot implicitly select the default source.
+        key = page.evaluate("Object.keys(sessionStorage).find(k => k.startsWith('usdb-explorer:'))")
+        self.assertIn(NETWORK["genesis_hash"], key)
+        page.evaluate("key => sessionStorage.setItem(key, 'retired')", key)
+        before = len(requests)
+        page.reload()
+        page.get_by_text("此来源已不可用", exact=False).wait_for()
+        self.assertEqual(reads(requests[before:]), [PREFIX + "sources/retired/overview"] if mode == "app" else [])
+        picker.click()
+        default.click()
+        page.get_by_text("探索 USDB 网络", exact=True).wait_for()
+        before = len(requests)
+        page.goto(root + "block/154516?source=west")
+        page.get_by_text("查询标识或分页参数无效", exact=False).wait_for()
+        self.assertFalse(share.count())
+        self.assertFalse(any("west" in p for p in requests[before:]))
+
+    def review_anonymous_links(self, browser, links, snapshot):
+        # Open actual clipboard values in a fresh, anonymous website context.
+        origin = PUBLIC.removesuffix("/preview/")
+        seen = []
+
+        def public_site(route):
+            request = route.request
+            self.assertEqual(request.method, "GET")
+            self.assertTrue(request.url.startswith(origin + "/"))
+            self.assertNotIn("cookie", request.all_headers())
+            path = request.url.removeprefix(origin)
+            if path.startswith("/api/"):
+                seen.append(path)
+                route.fulfill(json=self.upstream.data[path])
+            else:
+                self.assertTrue(path == "/preview/" or path.startswith("/preview/assets/"))
+                asset = path.removeprefix("/preview/") or "index.html"
+                route.fulfill(path=ROOT / "web/dist" / asset)
+
+        public = browser.new_context()
+        try:
+            recipient = public.new_page()
+            recipient.set_default_timeout(5000)
+            recipient.route("**/*", public_site)
+            recipient.goto(links["block/" + HASH])
+            recipient.get_by_text("块内交易", exact=True).wait_for()
+            self.assertIn("/api/v2/blocks/" + HASH, seen)
+            recipient.goto(links["pass/" + PASS + "/" + snapshot])
+            recipient.get_by_text("历史矿工证", exact=True).wait_for()
+            self.assertIn(HISTORY, seen)
+            self.assertFalse(any("cursor=" in p or "west" in p for p in seen))
+        finally:
+            public.close()
 
     def review_trends(self, page, requests, mode, folder):
         nav = page.locator("nav")

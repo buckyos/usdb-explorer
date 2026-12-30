@@ -1,12 +1,12 @@
-# 客户端读取契约 v1 · M1.1 至 M1.3
+# 客户端读取契约 v1
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-网站和 [BuckyOS 开发版](m2.md)共用十七项读取操作。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
+网站和 [BuckyOS 开发版](m2.md)共用十八项读取操作。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
 
 ## 数据源与网络
 
-发布时将已审核的来源 ID 映射到网络目录、一个确定的 HTTPS origin、公共分享基址和允许的操作集。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
+[发布目录](networks.md)按网络绑定来源 ID、确定的 HTTPS origin 与固定操作集。公共分享基址由部署者另行指定，不能从来源推导。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
 
 [测试网目录](../../explorer/networks/usdb-testnet-v1.json)与[固定上游契约](../../explorer/networks/usdb-testnet-v1.contract.json)是预期身份的依据。禁止从服务的第一次响应学习预期值。[overview.schema.json](overview.schema.json) 是测试网概览最小字段投影，用于样本验收，允许忽略其他字段。它不代替实际网络身份核验和跨字段检查。
 
@@ -24,7 +24,9 @@
 
 M3.4 的[个人收藏](m2.md#个人收藏)独立于下表。网站没有对应的服务端接口。App 只访问本地 Worker 的 `GET` 和 `PUT /client/v1/usdb-testnet-v1/favorites`，不经过远端网关。
 
-网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 只含 `source`、`network` 和 `expires_at`，保留原 `GET /client/v1/session` 供独立检查。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线。已有[实机记录](m1-4.md)覆盖部分接口，M3.3 新增的四项待读取真实测试网样本。
+网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 包含 `network`、`expires_at`、`source_id`、`source`、`sources`（按顺序列出 `id` 和 `origin`）与 `public_base`（未配置为 `null`）。保留原 `GET /client/v1/session`，返回默认来源与同一份目录，无须连接远端。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线。已有[实机记录](m1-4.md)覆盖部分接口，M3.3 新增的四项待读取真实测试网样本。
+
+默认来源沿用原路径。备用来源在网站使用 `/sources/{id}` 前缀，App 使用 `GET /client/v1/usdb-testnet-v1/sources/{id}/{operation}`。Worker 对来源 ID 做精确匹配，未知 ID 返回 `404 SOURCE_UNKNOWN`。仅下列链查询及双链扩展允许选择来源。局部路径不透传，未授权的请求不能取得目录。`favorites` 与 `session` 仍只有各自原路径。
 
 | operation | 参数 | 上游路径与约束 | 页面 |
 | --- | --- | --- | --- |

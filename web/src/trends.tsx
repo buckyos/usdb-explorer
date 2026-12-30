@@ -1,3 +1,4 @@
+import {activeNetwork} from "./networks"
 import {useState} from "react"
 import {Activity, ArrowRight, ChartNoAxesCombined, ChevronLeft, ChevronRight, Coins, Fuel, ReceiptText} from "lucide-react"
 import {type Overview, type TrendData} from "./read"
@@ -89,7 +90,7 @@ export function Trends({data, view, message}: {data: TrendData, view: Overview, 
   const incomplete = rows.length < size
   return <div className="trends">
     <div className="list-head">
-      <div><span className="eyebrow">USDB 测试网 · 最近 {rows.length} 个已核对区块</span>
+      <div><span className="eyebrow">{activeNetwork.name} · 最近 {rows.length} 个已核对区块</span>
         <h1><ChartNoAxesCombined/>统计与趋势</h1></div>
       <div className="windows" role="group" aria-label="统计窗口">
         {[24, 60, 120].map(n => <button key={n} aria-pressed={size === n}

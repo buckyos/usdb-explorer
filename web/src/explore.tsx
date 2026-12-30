@@ -1,3 +1,4 @@
+import {activeNetwork} from "./networks"
 import {useEffect, useRef, useState} from "react"
 import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, ChartNoAxesCombined, Search, Star, Zap} from "lucide-react"
 import {bitcoinRef, hash, height, identity, passId, snapshotPath, type Candidates, type MinerPass, type Overview, type Page} from "./read"
@@ -53,7 +54,7 @@ export function Lookup({view, candidates, historical}: {view?: Overview, candida
   const id = input.trim().toLowerCase()
   return <section className={"hero lookup" + (view ? " finance" : "")}>
     <div className="hero-content">
-      <span className="eyebrow">{view ? "USDB 测试网 · 单块核验" : "Bitcoin 主网 · " + (historical ? "历史快照" : "当前快照")}</span>
+      <span className="eyebrow">{view ? activeNetwork.name + " · 单块核验" : "Bitcoin 主网 · " + (historical ? "历史快照" : "当前快照")}</span>
       <h1>{view ? "区块经济" : "矿工证中心"}</h1>
       <form role="search" onSubmit={e => {
         e.preventDefault()

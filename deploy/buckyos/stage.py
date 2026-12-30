@@ -10,19 +10,26 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "worker"))
-from source import hostname, origin, parse  # noqa: E402
+from source import directory, hostname, parse  # noqa: E402
 
 
 def write(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def stage(output, zone, zone_id, owner, endpoint):
+def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None):
     """Pin owner, Zone, network and remote service before building the PIKG."""
     if not (hostname(zone) and len(zone) <= 240 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,43}", owner)
             and re.fullmatch(r"did:[a-z0-9]+:[A-Za-z0-9._:-]{1,220}", zone_id)):
         raise ValueError("Expected canonical Zone host, Zone DID and BNS owner")
-    origin(endpoint)
+    policy = dict(zone=zone, zone_id=zone_id, owner=owner, origin=endpoint,
+                  mirrors={}, public_base=public_base)
+    for spec in mirrors:
+        name, sep, value = spec.partition("=")
+        if not sep or name in policy["mirrors"]:
+            raise ValueError("Expected unique mirror ID=https://host")
+        policy["mirrors"][name] = value
+    directory(policy)
     app = parse((HERE / "app.json").read_bytes())
     app["owner"] = app["author"] = "did:bns:" + owner
     app["did"] = "did:bns:usdbexplorer." + owner
@@ -43,7 +50,7 @@ def stage(output, zone, zone_id, owner, endpoint):
     shutil.copyfile(HERE / "pikg.json", meta / "pikg.json")
     script = output / "dist"
     script.mkdir()
-    write(script / "policy.json", dict(zone=zone, zone_id=zone_id, owner=owner, origin=endpoint, network=network,
+    write(script / "policy.json", dict(policy, network=network,
                                        registry=catalog["btc_activation_registry_id"]))
     for name in ("main.py", "source.py", "favorites.py"):
         shutil.copyfile(ROOT / "worker" / name, script / name)
@@ -58,6 +65,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ("zone", "zone-id", "owner", "origin"):
         parser.add_argument("--" + field, required=True)
+    parser.add_argument("--mirror", action="append", default=[], metavar="ID=HTTPS_ORIGIN")
+    parser.add_argument("--public-base", help="Reviewed HTTPS website mount ending in / for public links")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    stage(args.output.resolve(), args.zone, args.zone_id, args.owner, args.origin)
+    stage(args.output.resolve(), args.zone, args.zone_id, args.owner, args.origin, args.mirror, args.public_base)

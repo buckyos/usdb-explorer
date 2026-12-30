@@ -1,3 +1,4 @@
+import {activeNetwork} from "./networks"
 import {useEffect, useRef, useState} from "react"
 import {ArrowRight, BadgeCheck, Download, Pencil, Plus, Search, Star, Trash2, Wallet, X} from "lucide-react"
 import {app, identity} from "./read"
@@ -57,8 +58,8 @@ function Editor({action, saved, close, submit, busy}: {
     }}
     onCancel={event => {event.preventDefault(); if (!busy) close()}}>
     <div className="section"><h2><Star/>{title}</h2><button disabled={busy} aria-label="关闭" onClick={close}><X/></button></div>
-    {action.type === "export" ? <p>下载当前测试网的 {items.length} 条收藏。JSON 文件包含完整标识、标签和备注，请妥善保管。</p> :
-      action.type === "clear" ? <p>将永久移除当前测试网的全部 {items.length} 条收藏，包括标签和备注。此操作无法撤销。</p> :
+    {action.type === "export" ? <p>下载 {activeNetwork.name}的 {items.length} 条收藏。JSON 文件包含完整标识、标签和备注，请妥善保管。</p> :
+      action.type === "clear" ? <p>将永久移除 {activeNetwork.name}的全部 {items.length} 条收藏，包括标签和备注。此操作无法撤销。</p> :
       action.type === "remove" ? <><p>移除此条收藏及其标签和备注？</p><bdi>{existing?.label}</bdi><code>{id}</code></> :
       <>
         {target ? <code>{id}</code> : <label>USDB 地址或矿工证铭文 ID
@@ -89,7 +90,7 @@ function List({items, select}: {items: Favorite[], select: (action: Action) => v
     [row.id, row.label, row.note].some(value => value.toLowerCase().includes(needle)))
   return <>
     <div className="list-head saved-head">
-      <div><div className="eyebrow">USDB 测试网 · {items.length} / {maximum}</div><h1><Star/>个人收藏</h1></div>
+      <div><div className="eyebrow">{activeNetwork.name} · {items.length} / {maximum}</div><h1><Star/>个人收藏</h1></div>
       <button className="primary" onClick={() => select({type: "edit"})}><Plus/>添加收藏</button>
     </div>
     <section className="panel saved-panel">

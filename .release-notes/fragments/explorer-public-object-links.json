@@ -1,0 +1,26 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-public-object-links",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 网站和 App 可复制指向公开站点的链上详情链接",
+  "details": [
+    "区块、经济、锚点与 Bitcoin 引用使用核对后的哈希。矿工证、候选和事件固定到当前展示的历史快照。",
+    "仅在用户操作时生成链接，排除来源偏好、会话、分页游标和私人收藏。剪贴板不可用时提供手动复制，未配置公开站点时提示用户。"
+  ],
+  "operator_actions": [
+    "为支持新版路由的公开站点核实匿名访问后，在网站设置 usdb-public-base，或在 App 组装时通过 --public-base 指定相应 HTTPS 入口。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

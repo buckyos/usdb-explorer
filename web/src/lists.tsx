@@ -1,3 +1,4 @@
+import {activeNetwork} from "./networks"
 import {useState} from "react"
 import {ArrowRight, FileCode2, GitBranch, ListOrdered, Search, UserRound} from "lucide-react"
 import {address, hash, type InternalCall, type Overview, type Page, type RankedAccount} from "./read"
@@ -86,7 +87,7 @@ export function ChainLists({page, view, route}: {page: Page, view: Overview, rou
     subject?.kind === "tx" ? "交易内部调用" : "内部交易"
   return <>
     <section className="list-head">
-      <div><span className="eyebrow">USDB 测试网 · 索引至 #{format(view.indexed!)}</span>
+      <div><span className="eyebrow">{activeNetwork.name} · 索引至 #{format(view.indexed!)}</span>
         <h1>{accounts ? <ListOrdered/> : <GitBranch/>}{title}</h1></div>
       <ListSearch key={route} accounts={!!accounts}/>
     </section>

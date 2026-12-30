@@ -1,16 +1,6 @@
-import catalog from "../../explorer/networks/usdb-testnet-v1.json"
+import {app, identity, registry, session, sourcePath, ReadError, type ReadScope} from "./networks"
+export {app, identity, ReadError} from "./networks"
 
-export const app = import.meta.env.MODE === "buckyos"
-export const identity = {
-  bundle_id: catalog.bundle_id,
-  chain_id: String(catalog.chain_id),
-  chain_id_hex: "0x" + catalog.chain_id.toString(16),
-  genesis_hash: catalog.genesis_block_hash,
-  btc_network: catalog.btc_network_id,
-  btc_index_origin_height: catalog.btc_index_origin_height,
-}
-
-export class ReadError extends Error {}
 type RecordData = Record<string, unknown>
 type Operation = Listing | "pass" | "economics" | "overview" | "block" | "transaction" | "address"
 export const hash = /^0x[0-9a-f]{64}$/
@@ -44,7 +34,7 @@ function timestamp(value: unknown) {
   return time
 }
 
-async function get(url: string, signal: AbortSignal) {
+async function request(url: string, signal: AbortSignal) {
   let response: Response
   try {
     response = await fetch(url, {
@@ -59,7 +49,8 @@ async function get(url: string, signal: AbortSignal) {
     const code = codes[response.status]
     if (code && response.status !== 404) throw new ReadError(code)
     const error = await response.json().catch(() => null)
-    if (response.status === 404) throw new ReadError(error?.error?.code === "ANCHOR_NOT_FOUND" ? "ANCHOR_NOT_FOUND" : "NOT_FOUND")
+    if (response.status === 404 && !["ANCHOR_NOT_FOUND", "SOURCE_UNKNOWN"].includes(error?.error?.code))
+      throw new ReadError("NOT_FOUND")
     throw new ReadError(typeof error?.error?.code === "string" ? error.error.code : "SOURCE_UNAVAILABLE")
   }
   check(response.headers.get("Content-Type")?.includes("application/json"))
@@ -77,11 +68,12 @@ async function get(url: string, signal: AbortSignal) {
   }
 }
 
-function session(raw: unknown) {
-  if (!app) return {source: location.origin, expires: 0}
-  const data = object(raw)
-  check(data.network === identity.bundle_id && Number.isSafeInteger(data.expires_at), "NETWORK_MISMATCH")
-  return {source: text(data.source, /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/), expires: Number(data.expires_at) * 1000}
+export async function readDirectory(signal: AbortSignal) {
+  return session(app ? await request("/client/v1/session", signal) : null, "default")
+}
+
+function get(path: string, scope: ReadScope) {
+  return request(sourcePath(path, scope.sourceId), scope.signal)
 }
 
 type CallListing = "internal-transactions" | "address-internal-transactions" | "transaction-internal-transactions"
@@ -124,7 +116,7 @@ function cursor(kind: Listing, input: unknown) {
   return query.toString()
 }
 
-function read(operation: Operation, signal: AbortSignal, id = "", page = "", pinned?: Selection) {
+function read(operation: Operation, scope: ReadScope, id = "", page = "", pinned?: Selection) {
   const paths = {
     accounts: "/api/v2/addresses/",
     "internal-transactions": "/api/v2/internal-transactions",
@@ -168,11 +160,11 @@ function read(operation: Operation, signal: AbortSignal, id = "", page = "", pin
     input.forEach((value, key) => params.set(key, value))
   }
   const path = app ? `/client/v1/${identity.bundle_id}/${operation}` : paths[operation]
-  return get(path + (params.size ? "?" + params : ""), signal)
+  return get(path + (params.size ? "?" + params : ""), scope)
 }
 
-export async function overview(signal: AbortSignal) {
-  const data = await read("overview", signal)
+export async function overview(scope: ReadScope) {
+  const data = await read("overview", scope)
   check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
   const network = object(data.network)
   check(Object.entries(identity).every(([key, expected]) => network[key] === expected), "NETWORK_MISMATCH")
@@ -197,7 +189,7 @@ export async function overview(signal: AbortSignal) {
     if (btc.btc_stable_height !== null) stable = decimal(btc.btc_stable_height, 32)
     if (btc.btc_height !== null) committed = decimal(btc.btc_height, 32)
   }
-  return {auth: session(data.client_session), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
+  return {auth: session(data.client_session, scope.sourceId), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
     stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
 }
 export type Overview = Awaited<ReturnType<typeof overview>>
@@ -237,8 +229,8 @@ export type Block = ReturnType<typeof block>
 export type Tx = ReturnType<typeof transaction>
 export type Detail = Block | Tx | {kind: "address", id: string, balance: string | null}
 
-async function detail(kind: "block" | "transaction" | "address", id: string, view: Overview, signal: AbortSignal) {
-  const row = await read(kind, signal, id)
+async function detail(kind: "block" | "transaction" | "address", id: string, view: Overview, scope: ReadScope) {
+  const row = await read(kind, scope, id)
   if (kind === "block") {
     const b = block(row, view)
     check(id === b.id || id === b.height)
@@ -251,10 +243,10 @@ async function detail(kind: "block" | "transaction" | "address", id: string, vie
 }
 
 function stateRef(row: RecordData) {
-  check(row.activation_registry_id === catalog.btc_activation_registry_id, "NETWORK_MISMATCH")
+  check(row.activation_registry_id === registry, "NETWORK_MISMATCH")
   check(typeof row.btc_height === "number" && row.btc_height >= identity.btc_index_origin_height)
   return {height: decimal(row.btc_height, 32), snapshot: text(row.snapshot_id, digest),
-    state: text(row.system_state_id, digest), registry: catalog.btc_activation_registry_id}
+    state: text(row.system_state_id, digest), registry}
 }
 
 const btcAddress = (value: unknown) => value == null ? null : text(value, /^[a-zA-Z0-9]{1,128}$/)
@@ -283,7 +275,7 @@ function pinned(parts: string[]): Snapshot {
   const [n, state, snapshot, btcHash] = parts
   check(parts.length === 4 && height(n) && bitcoinRef(n) && Number(n) >= identity.btc_index_origin_height &&
     [state, snapshot, btcHash].every(id => digest.test(id)), "INVALID_QUERY")
-  return {height: n, state, snapshot, btcHash, registry: catalog.btc_activation_registry_id}
+  return {height: n, state, snapshot, btcHash, registry}
 }
 
 function passState(data: RecordData, expected?: ReturnType<typeof stateRef> & {btcHash?: string}) {
@@ -295,8 +287,8 @@ function passState(data: RecordData, expected?: ReturnType<typeof stateRef> & {b
   return {...ref, btcHash}
 }
 
-async function minerPass(id: string, signal: AbortSignal, expected?: ReturnType<typeof stateRef> & {btcHash?: string}) {
-  const data = await read("pass", signal, id, "", expected)
+async function minerPass(id: string, scope: ReadScope, expected?: ReturnType<typeof stateRef> & {btcHash?: string}) {
+  const data = await read("pass", scope, id, "", expected)
   const ref = passState(data, expected)
   const pass = profile(object(data.pass)), inscription = object(data.inscription)
   check(pass.id === id && inscription.inscription_id === id &&
@@ -313,7 +305,7 @@ const cursorText = /^[!-~]{1,4096}$/
 const encodeToken = (token: string) => "cursor=" + encodeURIComponent(token).replace(/[!'()*]/g,
   c => "%" + c.charCodeAt(0).toString(16).toUpperCase())
 
-async function candidates(parts: string[], page: string, signal: AbortSignal) {
+async function candidates(parts: string[], page: string, scope: ReadScope) {
   const expected = parts.length > 1 ? pinned(parts) : undefined
   const n = parts[0]
   check(!parts.length || (height(n) && bitcoinRef(n) && Number(n) >= identity.btc_index_origin_height), "INVALID_QUERY")
@@ -326,7 +318,7 @@ async function candidates(parts: string[], page: string, signal: AbortSignal) {
     query += "&" + page
   }
   const url = app ? "/client/v1/" + identity.bundle_id + "/passes" : "/api/usdb/v1/passes"
-  const data = await get(url + query, signal)
+  const data = await get(url + query, scope)
   const ref = passState(data, expected)
   check(!n || ref.height === n, "STATE_CHANGED")
   check(data.selection_rule === "uip-0006:effective-energy-desc-pass-id-asc:v1", "UNSUPPORTED_VERSION")
@@ -391,9 +383,9 @@ function feeBreakdown(report: RecordData, b: Block, emission: string, miner: str
   return {version, recipient, dividend, before, after, rows, gas: String(gas)}
 }
 
-async function anchor(b: Block, signal: AbortSignal, view: Overview) {
+async function anchor(b: Block, scope: ReadScope, view: Overview) {
   if (b.height === "0") return null
-  const data = await read("economics", signal, b.id)
+  const data = await read("economics", scope, b.id)
   const report = object(data.economics)
   check(data.schema_version === "usdb-explorer-public:v1" &&
     report.schema_version === "usdb-block-economics:v1", "UNSUPPORTED_VERSION")
@@ -418,7 +410,7 @@ async function anchor(b: Block, signal: AbortSignal, view: Overview) {
   let profile: MinerPass | undefined, issue: string | undefined
   try {
     check(view.state === "ready", "INDEXER_NOT_READY")
-    const pass = await minerPass(id, signal, ref)
+    const pass = await minerPass(id, scope, ref)
     if (indexed && view.anchors?.btcHash) check(pass.btcHash === view.anchors.btcHash, "STATE_CHANGED")
     profile = pass
   } catch (error) {
@@ -434,7 +426,7 @@ export function codeOf(error: unknown) {
 function fatal(code: string) {
   return ["LOGIN_REQUIRED", "OWNER_REQUIRED", "AUTH_UNAVAILABLE", "CHAIN_IDENTITY_UNAVAILABLE",
     "NETWORK_MISMATCH", "INDEXER_NETWORK_MISMATCH", "CHAIN_CONFLICT", "BLOCK_NOT_CANONICAL",
-    "RECHECK_HEAD", "INVALID_QUERY"].includes(code)
+    "RECHECK_HEAD", "INVALID_QUERY", "SOURCE_UNKNOWN", "INVALID_DIRECTORY"].includes(code)
 }
 
 function account(row: RecordData) {
@@ -540,8 +532,8 @@ function callPage(items: RecordData[], subject: Detail | undefined, start: URLSe
   return rows
 }
 
-async function blockchainList(kind: "accounts" | CallListing, signal: AbortSignal, page: string, subject?: Detail): Promise<Page> {
-  const data = await read(kind, signal, subject?.id, page)
+async function blockchainList(kind: "accounts" | CallListing, scope: ReadScope, page: string, subject?: Detail): Promise<Page> {
+  const data = await read(kind, scope, subject?.id, page)
   check(Array.isArray(data.items) && data.items.length <= 100)
   const items = data.items.map(object)
   const next = data.next_page_params == null ? undefined : cursor(kind, data.next_page_params)
@@ -584,8 +576,8 @@ function trendPoint(value: unknown, view: Overview) {
   return {n, id, parent, stamp, gas, count: BigInt(count), failed: BigInt(failed), before, after, emission, fees, miner, dao}
 }
 
-async function trends(signal: AbortSignal, view: Overview) {
-  const data = await get(app ? "/client/v1/" + identity.bundle_id + "/trends" : "/api/usdb/v1/trends", signal)
+async function trends(scope: ReadScope, view: Overview) {
+  const data = await get(app ? "/client/v1/" + identity.bundle_id + "/trends" : "/api/usdb/v1/trends", scope)
   check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
   const status = text(data.status, /^(ready|collecting|partial)$/)
   const issue = data.issue
@@ -616,9 +608,9 @@ export type Page = {
   candidates?: Candidates, pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
 }
 
-async function list(kind: Listing, view: Overview, signal: AbortSignal, page = "", subject?: Detail): Promise<Page> {
+async function list(kind: Listing, view: Overview, scope: ReadScope, page = "", subject?: Detail): Promise<Page> {
   try {
-    const data = await read(kind, signal, subject?.id, page)
+    const data = await read(kind, scope, subject?.id, page)
     check(Array.isArray(data.items) && data.items.length <= 100)
     const items = data.items.map(object)
     const next = data.next_page_params == null ? undefined : cursor(kind, data.next_page_params)
@@ -639,25 +631,25 @@ async function list(kind: Listing, view: Overview, signal: AbortSignal, page = "
   }
 }
 
-export async function load(route: string, view: Overview, signal: AbortSignal): Promise<Page> {
+export async function load(route: string, view: Overview, scope: ReadScope): Promise<Page> {
   const [path, page = "", ...extras] = route.split("?")
   check(!extras.length && (!route.includes("?") || page.length > 0), "INVALID_QUERY")
   if (path === "" || path === "bitcoin") {
     check(!page, "INVALID_QUERY")
     if (path || view.indexed === null) return {}
-    const [blocks, txs] = await Promise.all([list("blocks", view, signal), list("transactions", view, signal)])
+    const [blocks, txs] = await Promise.all([list("blocks", view, scope), list("transactions", view, scope)])
     return {...blocks, ...txs, next: undefined}
   }
   const [kind, id, ...extra] = path.split("/")
-  if (kind === "btc" && id && !extra.length) return {bitcoin: await bitcoinPage(id, page, view, signal)}
-  if (kind === "history" && id && extra.length === 4) return {events: await eventPage(id, extra, page, signal)}
+  if (kind === "btc" && id && !extra.length) return {bitcoin: await bitcoinPage(id, page, view, scope)}
+  if (kind === "history" && id && extra.length === 4) return {events: await eventPage(id, extra, page, scope)}
   if (kind === "passes") {
     check(view.state === "ready", "INDEXER_NOT_READY")
-    return {candidates: await candidates(path.split("/").slice(1), page, signal)}
+    return {candidates: await candidates(path.split("/").slice(1), page, scope)}
   }
   if (path === "trends" && !page) {
     try {
-      return {trends: await trends(signal, view)}
+      return {trends: await trends(scope, view)}
     } catch (error) {
       const issue = codeOf(error)
       if (issue === "NOT_FOUND") throw new ReadError("TRENDS_UNSUPPORTED")
@@ -667,23 +659,23 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
   if (path === "economics" && !page) return {}
   if (kind === "pass" && id && !page) {
     check(view.state === "ready", "INDEXER_NOT_READY")
-    return {pass: await minerPass(id, signal, extra.length ? pinned(extra) : undefined)}
+    return {pass: await minerPass(id, scope, extra.length ? pinned(extra) : undefined)}
   }
   check(view.indexed != null, "INDEX_UNAVAILABLE")
-  if (path === "blocks" || path === "transactions") return list(path, view, signal, page)
-  if (path === "accounts" || path === "internal-transactions") return blockchainList(path, signal, page)
+  if (path === "blocks" || path === "transactions") return list(path, view, scope, page)
+  if (path === "accounts" || path === "internal-transactions") return blockchainList(path, scope, page)
   if ((kind === "transaction" || kind === "address") && id && extra.length === 1 && extra[0] === "internal-transactions") {
-    const subject = await detail(kind, id, view, signal)
+    const subject = await detail(kind, id, view, scope)
     if (subject.kind === "tx" && subject.block === null) {
       check(!page, "INVALID_QUERY")
       return {calls: [], callSubject: subject}
     }
     return blockchainList(kind === "address" ? "address-internal-transactions" : "transaction-internal-transactions",
-      signal, page, subject)
+      scope, page, subject)
   }
   check(id && !extra.length && (!page || kind === "address" || kind === "block"), "INVALID_QUERY")
   if (kind === "search" && hash.test(id)) {
-    const results = await Promise.allSettled([detail("block", id, view, signal), detail("transaction", id, view, signal)])
+    const results = await Promise.allSettled([detail("block", id, view, scope), detail("transaction", id, view, scope)])
     const details: Detail[] = []
     let partial = false
     for (const result of results) {
@@ -696,16 +688,16 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
     check(details.length, partial ? "SOURCE_UNAVAILABLE" : "NOT_FOUND")
     if (details.length === 1 && details[0].kind === "block") {
       const item = details[0]
-      const activity = item.count === "0" ? {txs: []} : await list("block-transactions", view, signal, "", item)
+      const activity = item.count === "0" ? {txs: []} : await list("block-transactions", view, scope, "", item)
       return {details, partial, ...activity}
     }
     return {details, partial}
   }
   if (kind === "anchor" || kind === "economics") {
-    const item = await detail("block", id, view, signal)
+    const item = await detail("block", id, view, scope)
     check(item.kind === "block")
     try {
-      return {details: [item], anchor: await anchor(item, signal, view)}
+      return {details: [item], anchor: await anchor(item, scope, view)}
     } catch (error) {
       const issue = codeOf(error)
       if (fatal(issue)) throw error
@@ -713,10 +705,10 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
     }
   }
   check(kind === "block" || kind === "transaction" || kind === "address", "INVALID_QUERY")
-  const item = await detail(kind, id, view, signal)
+  const item = await detail(kind, id, view, scope)
   if (item.kind === "tx") return {details: [item]}
   const activity = item.kind === "block" && item.count === "0" ? {txs: []} :
-    await list(item.kind === "block" ? "block-transactions" : "address-transactions", view, signal, page, item)
+    await list(item.kind === "block" ? "block-transactions" : "address-transactions", view, scope, page, item)
   return {details: [item], ...activity}
 }
 
@@ -773,10 +765,10 @@ function summary(raw: unknown, head: string, headHash: string) {
   }
 }
 
-async function bitcoinPage(ref: string, page: string, view: Overview, signal: AbortSignal) {
+async function bitcoinPage(ref: string, page: string, view: Overview, scope: ReadScope) {
   check(bitcoinRef(ref) && (!page || digest.test(ref) && /^cursor=0x[0-9a-f]{64}\.[1-9][0-9]{0,18}$/.test(page)), "INVALID_QUERY")
   const path = app ? `/client/v1/${identity.bundle_id}/bitcoin?ref=${ref}` : "/api/usdb/v1/bitcoin/blocks/" + ref
-  const data = await get(path + (page ? (app ? "&" : "?") + page : ""), signal)
+  const data = await get(path + (page ? (app ? "&" : "?") + page : ""), scope)
   check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
   const n = decimal(data.btc_height, 32), id = text(data.bitcoin_hash, digest)
   check(ref === id || ref === n, "STATE_CHANGED")
@@ -824,12 +816,12 @@ async function bitcoinPage(ref: string, page: string, view: Overview, signal: Ab
 }
 export type BitcoinPage = Awaited<ReturnType<typeof bitcoinPage>>
 
-async function eventPage(id: string, extra: string[], page: string, signal: AbortSignal) {
+async function eventPage(id: string, extra: string[], page: string, scope: ReadScope) {
   const [n, state, snapshot, btcHash] = extra
   check(passId(id) && height(n) && BigInt(n) < 2n ** 32n && Number(n) >= identity.btc_index_origin_height &&
     [state, snapshot, btcHash].every(x => digest.test(x)) && (!page || /^cursor=[1-9]\d{0,4}$/.test(page)), "INVALID_QUERY")
   const path = app ? `/client/v1/${identity.bundle_id}/history?id=${id}&` : "/api/usdb/v1/passes/" + id + "/history?"
-  const data = await get(path + "height=" + n + "&state=" + state + (page ? "&" + page : ""), signal)
+  const data = await get(path + "height=" + n + "&state=" + state + (page ? "&" + page : ""), scope)
   check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
   check(data.pass_id === id && decimal(data.btc_height, 32) === n && data.system_state_id === state &&
     data.snapshot_id === snapshot && data.bitcoin_hash === btcHash, "STATE_CHANGED")
@@ -848,6 +840,6 @@ async function eventPage(id: string, extra: string[], page: string, signal: Abor
   })
   const next = index < 99999 && (index+1)*25 < BigInt(total) ? String(index+1) : undefined
   check(data.next_cursor === next)
-  return {id, n, total, items, next}
+  return {id, n, total, items, next, height: n, state, snapshot, btcHash, registry}
 }
 export type Events = Awaited<ReturnType<typeof eventPage>>

@@ -1,4 +1,4 @@
-"""Read-only projection of one release-pinned public Explorer origin."""
+"""Read-only projections of release-pinned public Explorer origins."""
 
 import datetime
 import http.client
@@ -55,6 +55,32 @@ def hostname(value):
     return (isinstance(value, str) and 1 < len(value) <= 253 and "." in value
             and all(LABEL.fullmatch(part) for part in value.split("."))
             and not value.split(".")[-1].isdigit())
+
+
+def directory(policy):
+    """Validate the whole release directory, including the optional public UI mount."""
+    mirrors = policy.get("mirrors", {})
+    require(type(mirrors) is dict and len(mirrors) <= 3 and "default" not in mirrors,
+            "INVALID_DIRECTORY", 400)
+    sources = {"default": policy["origin"], **mirrors}
+    targets = set()
+    for name, value in sources.items():
+        require(re.fullmatch(r"[a-z][a-z0-9-]{0,31}", name) and isinstance(value, str),
+                "INVALID_DIRECTORY", 400)
+        target = origin(value)
+        require(target not in targets, "INVALID_DIRECTORY", 400)
+        targets.add(target)
+    base = policy.get("public_base")
+    if base is not None:
+        require(isinstance(base, str) and len(base) <= 512, "INVALID_PUBLIC_BASE", 400)
+        url = urlsplit(base)
+        site = "https://" + url.netloc
+        host, _ = origin(site)
+        require(url.port != 443 and base == site + url.path and re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", url.path)
+                and host != policy["zone"] and not host.endswith("." + policy["zone"])
+                and not host.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa"))
+                and host.split(".")[-1][0].isalpha(), "INVALID_PUBLIC_BASE", 400)
+    return sources
 
 
 def origin(value):

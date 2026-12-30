@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from favorites import Favorites, MAX_BYTES, decode
-from source import PREFIX, Fault, Source, hostname, parse, require
+from source import PREFIX, Fault, Source, directory, hostname, parse, require
 
 ROOT = Path(__file__).resolve().parent
 SESSION = "buckyos_session_token="
@@ -148,15 +148,22 @@ class App(BaseHTTPRequestHandler):
         expiry = self.session()
         if private:
             return self.favorites(expiry)
-        session = {"expires_at": expiry, "source": app.origin, "network": app.source.network["bundle_id"]}
+        target, name = self.path, "default"
+        if target.startswith(PREFIX + "sources/"):
+            name, sep, operation = target[len(PREFIX + "sources/"):].partition("/")
+            require(sep and name != "default" and name in app.sources, "SOURCE_UNKNOWN", 404)
+            target = PREFIX + operation
+        source = app.sources[name]
+        session = {"expires_at": expiry, "source": source.policy["origin"], "source_id": name,
+                   "network": source.network["bundle_id"], "sources": app.directory, "public_base": app.public_base}
         if self.path == "/client/v1/session":
             if self.header("X-Explorer-CSRF"):
                 self.collection_token(verify=True)
             return "application/json", json.dumps(session).encode()
-        data = app.source.read(self.path)
+        data = source.read(target)
         # A slow remote read must not survive revocation of the App session.
         self.session()
-        if self.path == PREFIX + "overview":
+        if target == PREFIX + "overview":
             # The overview is already authenticated, so each page can avoid a separate round trip.
             data["client_session"] = session
         return "application/json", json.dumps(data, allow_nan=False).encode()
@@ -231,16 +238,18 @@ class Server(ThreadingHTTPServer):
 def create(address, policy, instance, verify, web, data_dir=None):
     """Expose the UI, verified session, named reads and private collection."""
     zone = policy["zone"]
-    source = Source(policy)
+    origins = directory(policy)
+    sources = {key: Source(dict(policy, origin=value)) for key, value in origins.items()}
     assets = {"/" + path.relative_to(web).as_posix(): (TYPES[path.suffix], path.read_bytes())
               for path in web.rglob("*") if path.is_file() and path.suffix in TYPES}
     assets["/"] = assets["/index.html"]
     server = Server(address)
     server.assets = assets
-    server.source = source
+    server.sources = sources
+    server.directory = [{"id": key, "origin": value} for key, value in origins.items()]
+    server.public_base = policy.get("public_base")
     server.favorites = Favorites(data_dir, policy, instance)
     server.secret = secrets.token_bytes(32)
-    server.origin = policy["origin"]
     server.host = "usdbexplorer." + zone
     server.verify = verify
     server.instance = instance

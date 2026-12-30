@@ -1,0 +1,110 @@
+import catalog from "../../explorer/networks/usdb-testnet-v1.json"
+
+export const app = import.meta.env.MODE === "buckyos"
+const testnet = {
+  bundle_id: catalog.bundle_id,
+  chain_id: String(catalog.chain_id),
+  chain_id_hex: "0x" + catalog.chain_id.toString(16),
+  genesis_hash: catalog.genesis_block_hash,
+  btc_network: catalog.btc_network_id,
+  btc_index_origin_height: catalog.btc_index_origin_height,
+}
+// Unreleased networks have neither routes nor a source or storage namespace.
+export const networks = [
+  {name: "USDB 测试网", identity: testnet, registry: catalog.btc_activation_registry_id},
+  {name: "USDB 主网", identity: null},
+] as const
+export const activeNetwork = networks[0]
+export const {identity, registry} = activeNetwork
+export class ReadError extends Error {}
+export type ReadScope = {readonly signal: AbortSignal, readonly sourceId: string}
+type Entry = {id: string, origin: string}
+export type Directory = {sources: Entry[], publicBase: string | null}
+const validId = /^[a-z][a-z0-9-]{0,31}$/
+const sourceKey = ["usdb-explorer", app ? "app" : "site", location.pathname,
+  identity.bundle_id, identity.chain_id, identity.genesis_hash].join(":")
+
+export function preference() {
+  try {
+    const stored = sessionStorage.getItem(sourceKey)
+    return stored === null ? "default" : validId.test(stored) ? stored : ""
+  } catch { return "default" }
+}
+export function rememberSource(id: string) {
+  try {
+    sessionStorage.setItem(sourceKey, id)
+    return true
+  } catch { return false }
+}
+
+function publicMount(value: unknown) {
+  if (typeof value !== "string" || value.length > 512) return null
+  try {
+    const {origin, hostname, pathname} = new URL(value)
+    if (value !== origin + pathname || !origin.startsWith("https://") ||
+        !/^\/(?:[A-Za-z0-9_-]+\/)*$/.test(pathname) || hostname.length > 253 ||
+        !/^[a-z]/.test(hostname.split(".").at(-1)!) || !hostname.includes(".") ||
+        hostname.split(".").some(p => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(p)) ||
+        /\.(?:local|localhost|internal|lan|home\.arpa)$/.test(hostname) ||
+        (app && hostname === location.hostname)) return null
+    return value
+  } catch { return null }
+}
+
+function validate(sources: Entry[], base: unknown): Directory {
+  if (sources.length < 1 || sources.length > 4 || sources[0].id !== "default" ||
+      sources.some(s => !validId.test(s.id)) || new Set(sources.map(s => s.id)).size !== sources.length)
+    throw new ReadError("INVALID_DIRECTORY")
+  return {sources, publicBase: publicMount(base)}
+}
+
+const sitePrefix = (id: string) => id === "default" ? "" : "/sources/" + id
+function readSiteConfig() {
+  // Only deployment metadata can opt the website into additional same-origin routes.
+  const meta = (key: string) => document.head.querySelector<HTMLMetaElement>(`meta[name="usdb-${key}"]`)?.content
+  const mirrors = meta("mirrors")
+  const ids = ["default", ...(mirrors ? mirrors.split(",") : [])]
+  try {
+    return validate(ids.map(id => ({id, origin: location.origin + sitePrefix(id)})), meta("public-base"))
+  } catch { return null }
+}
+
+const site = app ? null : readSiteConfig()
+function siteDirectory() {
+  if (!site) throw new ReadError("INVALID_DIRECTORY")
+  return site
+}
+
+const workerPrefix = "/client/v1/" + identity.bundle_id + "/"
+export function sourcePath(path: string, id: string) {
+  if (!validId.test(id)) throw new ReadError("SOURCE_UNKNOWN")
+  if (app) {
+    if (!path.startsWith(workerPrefix)) throw new ReadError("INVALID_QUERY")
+    return id === "default" ? path : workerPrefix + "sources/" + id + "/" + path.slice(workerPrefix.length)
+  }
+  selected(siteDirectory(), id)
+  return sitePrefix(id) + path
+}
+
+function selected(directory: Directory, id: string) {
+  const source = directory.sources.find(entry => entry.id === id)
+  if (!source) throw new ReadError("SOURCE_UNKNOWN")
+  return source
+}
+
+export function session(raw: unknown, id: string) {
+  if (!app) {
+    const directory = siteDirectory()
+    return {directory, source: selected(directory, id).origin, expires: 0}
+  }
+  const data = raw as Record<string, unknown> | undefined
+  if (data?.network !== identity.bundle_id || !Number.isSafeInteger(data.expires_at))
+    throw new ReadError("NETWORK_MISMATCH")
+  if (!Array.isArray(data.sources) || data.sources.some(item =>
+      typeof item?.id !== "string" || typeof item.origin !== "string" ||
+      !/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(item.origin))) throw new ReadError("INVALID_DIRECTORY")
+  const directory = validate(data.sources, data.public_base)
+  const source = selected(directory, id).origin
+  if (data.source_id !== id || data.source !== source) throw new ReadError("SOURCE_UNKNOWN")
+  return {directory, source, expires: Number(data.expires_at) * 1000}
+}

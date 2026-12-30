@@ -483,3 +483,30 @@ nav a > .lucide-star { color: currentColor; width: 16px }
   .windows { width: 100% }
   .windows button { flex: 1; padding-inline: 6px; justify-content: center }
 }
+
+/* Network directory and explicit public object links */
+.directory { width: min(530px, 94%); overflow-wrap: anywhere }
+.network-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.network-tabs .choice { gap: 4px; margin: 0; font-size: 14px }
+.network-tabs svg { color: var(--accent) }
+.source-option { width: 100%; text-align: left; border: 1px solid var(--edge); border-radius: 12px;
+  padding: 10px 14px; margin-bottom: 10px; justify-content: space-between }
+.source-option[aria-pressed=true] { background: var(--tint); border-color: #bdc9f9; cursor: default }
+.source-option span:first-child { min-width: 0; color: var(--ink); font-weight: 600 }
+.source-option span:last-child { font-size: 13px; flex: none }
+.source-option small { font-weight: 400 }
+.directory details { margin: 16px 0 12px }
+.directory summary { cursor: pointer; color: var(--accent) }
+.directory dl div { min-height: 42px; font-size: 13px }
+.source-badge { color: var(--accent); margin-left: 8px; overflow-wrap: anywhere }
+aside { flex-wrap: wrap }
+aside .share ~ button, aside dialog button { margin-left: 0 }
+.public-link textarea { width: 100%; padding: 10px; border: 1px solid var(--edge); border-radius: 8px;
+  margin: 12px 0 0; color: var(--ink); resize: vertical }
+@media (max-width: 540px) {
+  .directory { padding-inline: 14px }
+  .network-tabs .choice { flex-wrap: wrap; padding: 10px; font-size: 13px }
+  aside:has(.share) { padding-block: 6px; column-gap: 10px }
+  aside:has(.share) > span { width: 100% }
+  aside .share, aside .share ~ button { gap: 3px }
+}
