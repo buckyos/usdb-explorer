@@ -1,3 +1,4 @@
+import {corePath} from "./bitcoin-read"
 import {useEffect, useRef, useState} from "react"
 import {Check, ChevronDown, ClipboardCheck, Globe, Link2, Server} from "lucide-react"
 import {activeNetwork, app, identity, networks, type Directory} from "./networks"
@@ -112,6 +113,7 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
 
 // Construct every public identifier from validated output. Never copy the current URL.
 function objectPath(route: string, page: Page) {
+  if (page.core) return corePath(page.core)
   if (page.bitcoin) return "btc/" + page.bitcoin.id
   if (page.events) return "history/" + page.events.id + "/" + snapshotPath(page.events)
   if (page.pass) return "pass/" + page.pass.id + "/" + snapshotPath(page.pass)

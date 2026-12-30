@@ -43,7 +43,14 @@ function describe(route: string, page?: Page) {
     case "trends": return {active: kind, label: "统计与趋势", group: "USDB"}
     case "anchor": return {active: "bitcoin", label: "USDB 锚点", parent: bitcoin}
     case "btc": return {active: "bitcoin", label: "区块 " + suffix, parent: bitcoin}
-    case "bitcoin": return {active: kind, label: bitcoin.label}
+    case "bitcoin": {
+      const core = page?.core
+      if (core?.kind === "tx") return {active: kind, group: bitcoin.label, label: "交易 " + short(core.id),
+        parent: {path: "bitcoin/block/" + core.header.hash, label: "区块 #" + format(String(core.header.n))}}
+      if (id) return {active: kind, parent: bitcoin, label: id === "search" ? "选择查询类型" : id === "tx" ?
+        "交易详情" : core?.kind === "block" ? "区块 #" + format(String(core.header.n)) : "区块详情"}
+      return {active: kind, label: bitcoin.label}
+    }
     case "passes": return {active: kind, label: id ? "历史候选集" : passes.label, parent: id ? passes : undefined}
     case "pass": return {active: "passes", label: "矿工证详情", parent: page?.pass && path.split("/").length > 2 ?
       {path: "passes/" + snapshotPath(page.pass), label: "历史候选集"} : passes}
@@ -61,6 +68,7 @@ function originKind(route: string) {
   if (route === "invalid") return undefined
   const path = route.split("?")[0]
   if (path.endsWith("/internal-transactions")) return "internal-transactions"
+  if (/^bitcoin\/(search|tx|block)\//.test(path)) return path.split("/").slice(0, 2).join("/")
   return path.split("/")[0]
 }
 

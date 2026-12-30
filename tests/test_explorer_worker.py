@@ -20,7 +20,7 @@ from common.explorer_client import (
     ACCOUNTS, RANKED, RANK_CURSOR, ADDRESS_CALLS, CALLS, TX_CALLS, TRACE, CALL, CALL_CURSOR,
     ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
     CANDIDATES, PASSES, PINNED, LAST, LAST_PAGE, ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
-    TRENDS, trend_sample, cookie, local_tls, running, source,
+    TRENDS, trend_sample, bitcoin_records, cookie, local_tls, running, source,
 )
 import favorites
 import main as worker
@@ -467,7 +467,7 @@ class IntegrationTest(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        multiple = self._testMethodName in ("test_directory", "test_network_and_links")
+        multiple = self._testMethodName in ("test_directory", "test_network_and_links", "test_bitcoin_browser")
         http = self._testMethodName in ("test_http_transport", "test_network_and_links")
         managed = self._testMethodName.startswith("test_owner_source")
         self.upstream, self.origin = stack.enter_context(local_tls(tmp, mirror=multiple or managed, http=http or managed))
@@ -1032,6 +1032,10 @@ main.main()
     def test_owner_sources_browser(self):
         self.browsers("manage")
 
+    @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
+    def test_bitcoin_browser(self):
+        self.browsers("bitcoin")
+
     def browsers(self, scenario="browsing"):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as driver:
@@ -1043,7 +1047,7 @@ main.main()
                 browser.close()
 
     def review(self, browser, mode, scenario):
-        directory = scenario == "directory"
+        directory = scenario in ("directory", "bitcoin")
         context = browser.new_context(viewport={"width": 538, "height": 346})
         page = context.new_page()
         page.set_default_timeout(5000)
@@ -1112,6 +1116,12 @@ main.main()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 4 if mode == "app" else 3)
         if mode == "app":
             self.assertEqual([p for p in requests if p.startswith("/client/")][0], "/client/v1/session")
+        if scenario == "bitcoin":
+            with patch.dict(self.upstream.data, bitcoin_records()):
+                self.review_bitcoin(page, mode, requests)
+            context.close()
+            self.assertEqual(errors, [])
+            return
         if scenario == "manage":
             self.review_sources(page, mode, requests)
             context.close()
@@ -1617,7 +1627,10 @@ main.main()
                 copied(expected)
         self.assertTrue(all(p.startswith(mirror) for p in reads(requests[start:])))
         if mode == "app":
-            self.review_anonymous_links(page.context.browser, links, snapshot)
+            self.review_anonymous_links(page.context.browser, [
+                (links["block/" + HASH], "块内交易", "/api/v2/blocks/" + HASH),
+                (links["pass/" + PASS + "/" + snapshot], "历史矿工证", HISTORY),
+            ])
         page.set_viewport_size({"width": 320, "height": 760})
         page.goto(root + "block/154516")
         page.get_by_text("块内交易", exact=True).wait_for()
@@ -1688,7 +1701,7 @@ main.main()
             finally:
                 self.app.directory = original
 
-    def review_anonymous_links(self, browser, links, snapshot):
+    def review_anonymous_links(self, browser, cases):
         # Open actual clipboard values in a fresh, anonymous website context.
         origin = PUBLIC.removesuffix("/preview/")
         seen = []
@@ -1712,12 +1725,10 @@ main.main()
             recipient = public.new_page()
             recipient.set_default_timeout(5000)
             recipient.route("**/*", public_site)
-            recipient.goto(links["block/" + HASH])
-            recipient.get_by_text("块内交易", exact=True).wait_for()
-            self.assertIn("/api/v2/blocks/" + HASH, seen)
-            recipient.goto(links["pass/" + PASS + "/" + snapshot])
-            recipient.get_by_text("历史矿工证", exact=True).wait_for()
-            self.assertIn(HISTORY, seen)
+            for url, title, path in cases:
+                recipient.goto(url)
+                recipient.get_by_text(title, exact=True).wait_for()
+                self.assertIn(path, seen)
             self.assertFalse(any("cursor=" in p or "west" in p for p in seen))
         finally:
             public.close()
@@ -2138,6 +2149,154 @@ main.main()
         page.get_by_text("刷新", exact=True).click()
         page.get_by_text("区块已不在规范链上", exact=False).wait_for()
         data[ECONOMICS] = report
+
+    def review_bitcoin(self, page, mode, requests):
+        prefix = "#/" + NETWORK["bundle_id"] + "/"
+        base = page.url.split("#")[0] + prefix
+        core = "/api/usdb/v1/bitcoin/"
+        block = "bitcoin/block/" + BTC_HASH
+        tx = "bitcoin/tx/" + TX[2:]
+        pinned = tx + "/" + BTC_HASH
+        data = self.upstream.data
+        folder = os.environ.get("EXPLORER_SCREENSHOTS")
+        page.evaluate("""() => Object.defineProperty(navigator, "clipboard", {value: {
+            writeText: async value => {window.copied = value}
+        }})""")
+
+        def show(name):
+            for width in (320, 538, 1280):
+                page.set_viewport_size({"width": width, "height": 900})
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width, name)
+                if folder:
+                    Path(folder).mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(Path(folder) / f"{mode}-bitcoin-{name}-{width}.png"))
+
+        links = {}
+
+        def share(path):
+            page.get_by_role("button", name="复制公开链接", exact=True).click()
+            links[path] = page.evaluate("window.copied")
+            self.assertEqual(links[path], PUBLIC + prefix + path)
+
+        def visit(path, expected):
+            self.app.tokens = 24
+            page.goto(base + path)
+            page.get_by_text(expected, exact=False).first.wait_for()
+
+        page.locator("nav").get_by_text("Bitcoin", exact=True).click()
+        page.locator(".btc-entry").first.wait_for()
+        self.assertEqual(page.locator(".btc-entry").count(), 10)
+        for expected in ("#967,967", "#967,961", "#967,959", "#967,000 起", "未启用", "27 个区块"):
+            self.assertIn(expected, page.locator("main").inner_text())
+        self.assertEqual(page.locator(".btc-entry").first.get_attribute("href"),
+                         prefix + "bitcoin/block/" + ANCHORS["tip"]["bestblockhash"])
+        show("dashboard")
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("历史区块", exact=True).wait_for()
+        page.locator(".btc-entry").first.click()
+        page.get_by_text("区块内交易", exact=True).wait_for()
+        self.assertEqual(page.url, base + block)
+        self.assertIn("230,001 sat", page.locator("main").inner_text())
+        show("block")
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("26 – 50 / 1,601", exact=True).wait_for()
+        share(block)
+        page.get_by_text("上一页", exact=True).click()
+        page.get_by_text("1 – 25 / 1,601", exact=True).wait_for()
+        self.app.tokens = 24
+        page.locator(".btc-id").nth(1).click()
+        page.get_by_text("301 sat", exact=True).wait_for()
+        self.assertEqual(page.url, base + pinned)
+        for expected in ("1.00000026 BTC", "1.00000001 BTC", "0.00000001 BTC", "11 次确认", "601 vB"):
+            self.assertIn(expected, page.locator("main").inner_text())
+        show("transaction")
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("输入已在前页列完").wait_for()
+        share(pinned)
+        if mode == "app":
+            self.review_anonymous_links(page.context.browser, [
+                (links[block], "区块内交易", core + "block/" + BTC_HASH),
+                (links[pinned], "301 sat", core + "transactions/" + TX[2:] + "?block=" + BTC_HASH),
+            ])
+        page.get_by_text("查看所在区块的 USDB 引用").click()
+        page.get_by_text("27 个区块", exact=True).wait_for()
+        self.assertEqual(page.url, base + "btc/" + BTC_HASH)
+        page.get_by_text("查看 Bitcoin 区块与交易").click()
+        page.locator(".btc-id").first.click()
+        page.get_by_text("Coinbase · 出块奖励").wait_for()
+        page.get_by_text("不适用", exact=True).wait_for()
+
+        visit("bitcoin", "最新区块")
+        search = page.get_by_role("search").locator("input")
+        search.fill("967957")
+        search.press("Enter")
+        page.get_by_text("区块内交易", exact=True).wait_for()
+        self.assertEqual(page.url, base + block)
+        page.locator(".back").click()
+        page.locator(".btc-entry").first.wait_for()
+        start = len(requests)
+        search.fill(TX[2:].upper())
+        search.press("Enter")
+        page.get_by_text("选择 Bitcoin 查询类型").wait_for()
+        self.assertFalse(any("btc-tx" in p or "btc-block?" in p or core in p for p in requests[start:]))
+        page.get_by_text("查询 BTC 交易").click()
+        page.get_by_text("此来源的交易索引尚不可用", exact=False).wait_for()
+        self.assertEqual(page.url, base + tx)
+        lookup = page.get_by_label("所在区块哈希")
+        lookup.fill("bad")
+        lookup.press("Enter")
+        page.get_by_text("请输入完整的 Bitcoin 区块哈希。").wait_for()
+        lookup.fill(BTC_HASH)
+        lookup.press("Enter")
+        page.get_by_text("301 sat", exact=True).wait_for()
+        self.assertEqual(page.url, base + pinned)
+        data[core + "status"] = dict(data[core + "status"], txindex="ready")
+        data[core + "transactions/" + TX[2:]] = data[core + "transactions/" + TX[2:] + "?block=" + BTC_HASH]
+        visit("bitcoin", "最新区块")
+        visit(tx, "301 sat")
+        self.assertEqual(page.url, base + pinned)
+        with page.expect_response(lambda r: r.url.endswith(TX[2:] + ("&" if mode == "app" else "?") +
+                                                         "block=" + BTC_HASH)) as refresh:
+            page.get_by_text("刷新", exact=True).click()
+        self.assertTrue(refresh.value.ok)
+
+        start = len(requests)
+        visit(block + "?cursor=" + "0"*64 + ".25", "查询标识或分页参数无效")
+        self.assertFalse(any("btc-block?" in p or core in p for p in requests[start:]))
+        status = data[core + "status"]
+        tx_path = core + "transactions/" + TX[2:] + "?block=" + BTC_HASH
+        original = data[tx_path]
+        data[tx_path] = dict(original, fee_sats="300")
+        visit(pinned, "返回内容无法核对")
+        self.assertFalse(page.locator(".btc-flow").count())
+        data[tx_path] = dict(original, inputs=[dict(index=0, txid="d"*64, vout=3)])
+        del data[tx_path]["fee_sats"]
+        data[OVERVIEW] = dict(HEAD, bitcoin_version=1)
+        visit(block, "此来源未启用双链索引")
+        visit(pinned, "前序输出金额未知")
+        self.assertIn("未提供", page.locator("main").inner_text())
+        self.assertNotIn("0 sat", page.locator("main").inner_text())
+        data[OVERVIEW] = dict(HEAD, anchors=ANCHORS, bitcoin_version=1)
+        data[core + "status"] = dict(status, genesis="e"*64)
+        visit("bitcoin", "Bitcoin 网络或创世哈希不匹配")
+        self.assertEqual(page.locator(".btc-entry").count(), 0)
+        data[core + "status"] = dict(status, tip=dict(height=967967, hash="d"*64))
+        visit(block, "区块内交易")
+        visit("bitcoin", "同一高度的区块哈希不一致")
+        data[core + "status"] = status
+        data[core + "block/" + BTC_HASH] = (503, {"error": {"code": "BITCOIN_PRUNED"}})
+        visit(block, "已裁剪该区块")
+        for op in ("status", "blocks"):
+            data[core + op] = (503, {"error": {"code": "BITCOIN_NOT_READY"}})
+        visit("bitcoin", "Bitcoin 节点尚未就绪")
+        self.assertIn("27 个区块", page.locator("main").inner_text())
+        data[OVERVIEW] = dict(HEAD, bitcoin_version=1, network=dict(NETWORK, genesis_hash=HASH))
+        start = len(requests)
+        visit(block, "数据源不属于当前网络")
+        data[OVERVIEW] = HEAD
+        visit("bitcoin", "探索 Bitcoin 与 USDB")
+        visit(block, "尚未启用 Bitcoin 浏览")
+        self.assertFalse(any("btc-" in p or core in p for p in requests[start:]))
 
     def review_dual_chain(self, page, requests, mode, folder):
         origin = page.url.split("#")[0]

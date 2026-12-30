@@ -1,0 +1,20 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-bitcoin-pages",
+  "type": "added",
+  "scopes": ["explorer", "documentation", "testing"],
+  "summary": "网站和 BuckyOS App 支持浏览 Bitcoin 主网区块、已确认交易和对应的 USDB 引用",
+  "details": [
+    "根据来源能力展示 Bitcoin 链头、区块时间线、裁剪范围和交易索引状态。旧来源保留原有锚点查询。",
+    "区块哈希与交易 ID 同为 64 位时由用户选择查询类型。可指定所在区块查询交易，无需全局交易索引。",
+    "区块和交易公开链接固定到对应的区块哈希。分页不改变交易总额，缺失的手续费不按零展示。网络身份或同高哈希冲突时停止展示。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

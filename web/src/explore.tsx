@@ -3,7 +3,7 @@ import {activeNetwork} from "./networks"
 import {useEffect, useRef, useState} from "react"
 import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, ChartNoAxesCombined, Search, Star, Zap} from "lucide-react"
 import {bitcoinRef, hash, height, identity, passId, snapshotPath, type Candidates, type MinerPass, type Overview, type Page} from "./read"
-import {CopyValue, Panel, Info, Party, References, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
+import {CopyValue, Panel, Info, Party, References, format, short, date, money, prefix, blockLink, anchorLink, btcLink, btcBlockLink} from "./shared"
 import {Follow} from "./favorites"
 
 export function Navigation({active}: {active: string}) {
@@ -89,7 +89,7 @@ function proportion(value: string, total: string) {
   return total === "0" ? 0 : Number(BigInt(value) * 10000n / BigInt(total)) / 100
 }
 
-export function PassCenter({data, route, indexed}: {data: Candidates, route: string, indexed: boolean}) {
+export function PassCenter({data, route, indexed, core}: {data: Candidates, route: string, indexed: boolean, core: boolean}) {
   const path = candidateLink(data), historical = route !== "passes"
   const offset = route.includes("?") ? history.state?.continuation?.offset : "0"
   const rank = typeof offset === "string" && height(offset) ? BigInt(offset) : null
@@ -97,6 +97,7 @@ export function PassCenter({data, route, indexed}: {data: Candidates, route: str
     <Lookup candidates={data} historical={historical}/>
     <div className="bridge">
       <span><Bitcoin/>BTC #{format(data.height)}</span>
+      {core && <a href={btcBlockLink(data.btcHash)}>查看 Bitcoin 区块 <ArrowRight/></a>}
       {indexed && <a href={btcLink(data.btcHash)}>查看区块引用 <ArrowRight/></a>}
       {!historical && <a href={path}>固定此快照</a>}
       <small>更新于 {date(data.updated)}</small>
@@ -129,8 +130,8 @@ export function PassCenter({data, route, indexed}: {data: Candidates, route: str
 }
 
 export const statuses: Record<string, string> = {active:"活跃", dormant:"休眠", consumed:"已消费", burned:"已销毁", invalid:"无效"}
-export function PassPanel({pass, historical = false, pinned = false, indexed}: {
-  pass: MinerPass, historical?: boolean, pinned?: boolean, indexed: boolean
+export function PassPanel({pass, historical = false, pinned = false, indexed, core}: {
+  pass: MinerPass, historical?: boolean, pinned?: boolean, indexed: boolean, core: boolean
 }) {
   const {stats} = pass
   return <Panel label={historical ? "出块时的矿工证" : pinned ? "历史矿工证" : "当前矿工证"} extra={statuses[pass.status]}>
@@ -149,6 +150,7 @@ export function PassPanel({pass, historical = false, pinned = false, indexed}: {
       <a key={i} title={id} href={passLink(id, pass)}>{short(id)}</a>)}</span>]]}/>}
     <div className="bridge">
       <a href={candidateLink(pass)}>同一快照的候选集 <ArrowRight/></a>
+      {core && <a href={btcBlockLink(pass.btcHash)}>查看 Bitcoin 区块 <ArrowRight/></a>}
       {(pinned || historical) && <a href={currentPass(pass.id)}>查看当前矿工证 <ArrowRight/></a>}
       {indexed && <>
         <a href={btcLink(pass.btcHash)}>查看 BTC 区块引用 <ArrowRight/></a>

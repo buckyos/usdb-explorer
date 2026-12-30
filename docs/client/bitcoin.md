@@ -1,10 +1,10 @@
-# M5.4 · Bitcoin 读取契约与 Gateway 配置
+# M5.4–M5.5 · Bitcoin 浏览、读取契约与 Gateway 配置
 
 [里程碑](m5.md) · [读取操作表](api.md) · [JSON Schema](bitcoin.schema.json) · [USDB 引用索引](anchor-index.md)
 
 ## 使用边界
 
-USDB 测试网 v1 的 Bitcoin 数据来自 **Bitcoin 主网**。网站和 BuckyOS App 只访问选定的 Explorer，用户无需部署节点。M5.4 提供 BTC 主网状态、区块头列表、区块和已确认交易四个只读接口。App `0.9.5` 和网站能识别来源能力。BTC 搜索、时间线和交易详情页面在 M5.5 接入。内存池、费率估算和任意地址索引另行交付。
+USDB 测试网 v1 的 Bitcoin 数据来自 **Bitcoin 主网**。网站和 BuckyOS App 只访问选定的 Explorer，用户无需部署节点。M5.4 提供 BTC 主网状态、区块头列表、区块和已确认交易四个只读接口。M5.5 在网站和 App `0.9.6` 接入 BTC 搜索、时间线和详情页。内存池、费率估算和任意地址索引另行交付。
 
 | 数据 | 所需配置 | 不可用时 |
 | --- | --- | --- |
@@ -14,6 +14,22 @@ USDB 测试网 v1 的 Bitcoin 数据来自 **Bitcoin 主网**。网站和 BuckyO
 | 仅凭交易 ID 查询 | 上一行且 `txindex` 已追平 | 从区块交易列表带上完整区块哈希查询 |
 
 旧的 `bitcoin/blocks/{ref}` 仍只负责 USDB 反查。普通 BTC 区块详情使用单数 `bitcoin/block/{ref}`。两个入口均启用时，网关使用同一个 Core 核对 BTC 身份，客户端按完整 BTC 哈希关联。USDB 的快照 ID 和系统状态 ID 不能代替区块哈希。来源能力缺失、索引未就绪或历史被裁剪，均不能据此推断 USDB 引用次数为零。
+
+## 浏览与分享
+
+选择顶部「Bitcoin」。支持 v1 的来源显示 Bitcoin 主网链头、BH 稳定高度、矿工证索引和区块数据可查范围。最近区块按高度排列，右侧 USDB 引用按关联索引覆盖统计。未启用 v1 的来源保留原始锚点查询。当前来源的 Core 同步期间，仍可查独立的 USDB 关联记录。网络或同高哈希冲突时停止展示。
+
+下表路径接在 `#/usdb-testnet-v1/` 后。网页和 App 使用相同路由。
+
+| 路径 | 操作 |
+| --- | --- |
+| `bitcoin` | 按 BTC 高度打开区块，或输入无前缀的 64 位哈希。另可切换至「BTC 查引用」「USDB 查锚点」，包括按铭文 ID 查矿工证 |
+| `bitcoin/search/{id}` | 选择按区块哈希、交易 ID 或 USDB 引用查询。已知区块哈希可直接查块内交易。选择前不会把 ID 发送到任何查询接口 |
+| `bitcoin/block/{ref}` | 高度或哈希定位后固定到区块哈希。查看出块时间、确认数、重量、大小、总手续费和分页交易列表 |
+| `bitcoin/tx/{txid}/{blockHash}` | 由区块进入时自动指定所在区块。省略最后一段时需要交易索引。展示整笔交易的输出总额和手续费，输入与输出按相同偏移翻页，较短一侧可先结束 |
+| `btc/{ref}` | 从区块或交易核对所在区块的 USDB 引用。反查页和矿工证快照可按已核实的 BTC 哈希跳回区块 |
+
+「复制公开链接」使用已核对的区块哈希。交易链接同时包含交易 ID。链接不带游标、来源、会话和查询参数，接收方从第一页打开。参见[公开链接](networks.md#公开链接)。分支变化时从频道首页重新查询。金额以整数 sat 核算，BTC 显示八位小数。前序输出不完整时不推算手续费，Coinbase 手续费显示不适用。
 
 ## 运维启用
 
@@ -89,6 +105,6 @@ Gateway 每次浏览请求最长 10 秒，单个 Core HTTP 请求最长 4 秒、
 3. 选择非创世块中一笔交易，请求 `bitcoin/transactions/{txid}?block={hash}`。当 `txindex=ready` 时再单独按交易 ID 查询。对比金额以及区块哈希。
 4. 开启关联索引的部署另查 `bitcoin/blocks/{hash}`，核对其覆盖高度与 USDB 引用。旧来源验证 USDB 查询和原始锚点路径仍可用。
 
-本地复核使用 [Gateway 测试](../../gateway/bitcoin_api_test.go)生成合成响应，由 [Worker 对照脚本](../../tests/common/bitcoin_contract.py)检查字段与分页。安装 `jsonschema` 时同步验收 Schema。未在真实 Core、公开 Gateway 或 OOD 执行上述步骤。
+本地复核使用 [Gateway 测试](../../gateway/bitcoin_api_test.go)生成合成响应，由 [Worker 对照脚本](../../tests/common/bitcoin_contract.py)检查字段与分页。安装 `jsonschema` 时同步验收 Schema。[浏览器用例](../../tests/test_explorer_worker.py)中的 `IntegrationTest.test_bitcoin_browser` 使用本地夹具检查网站和 App 的搜索、翻页、分享、降级及冲突。未在真实 Core、公开 Gateway 或 OOD 执行上述步骤。
 
 RPC 字段依据 Bitcoin Core 30.0 的 [getblockchaininfo](https://bitcoincore.org/en/doc/30.0.0/rpc/blockchain/getblockchaininfo/)、[getindexinfo](https://bitcoincore.org/en/doc/30.0.0/rpc/util/getindexinfo/)、[getblock](https://bitcoincore.org/en/doc/30.0.0/rpc/blockchain/getblock/)、[getblockstats](https://bitcoincore.org/en/doc/30.0.0/rpc/blockchain/getblockstats/) 和 [getrawtransaction](https://bitcoincore.org/en/doc/30.0.0/rpc/rawtransactions/getrawtransaction/) 文档。

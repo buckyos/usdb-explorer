@@ -129,6 +129,47 @@ CALL_CURSOR = dict(block_number=154516, transaction_index=0, index=2, items_coun
 TRENDS = "/api/usdb/v1/trends"
 
 
+def bitcoin_records():
+    base = "/api/usdb/v1/bitcoin/"
+    data = dict(schema_version=source.SCHEMA, bitcoin_version=1, network="btc-mainnet", updated_at=TIME,
+                genesis=source.BTC_GENESIS, tip=dict(height=967967, hash=BTC_TIP))
+    header = BTC_PAGE["header"]
+    hashes = [BTC_TIP] + [f"{i:064x}" for i in range(1, 10)] + [BTC_HASH, header["previousblockhash"]]
+    hashes += [f"{i:064x}" for i in range(12, 21)]
+    items = [dict(header, height=967967-i, hash=hashes[i], previousblockhash=hashes[i+1],
+                  confirmations=i+1, time=header["time"] + 600*(10-i), nTx=1601+i%5*243) for i in range(20)]
+    checkpoint = BTC_TIP + ".967967."
+    ids = ["c"*64, TX[2:]] + [f"{i:064x}" for i in range(100, 148)]
+    block = dict(data, header=header, size=1200000, weight=3999000, total_fee_sats="230001",
+                 offset=0, txids=ids[:25], next_cursor=BTC_HASH + ".25")
+    output = dict(address="bc1q" + "a"*38, type="witness_v0_keyhash", value_sats="100000001")
+    tx = dict(data, header=header, size=800, weight=2401, vsize=601, txid=ids[1], offset=0,
+              coinbase=False, input_count=1, output_count=26, output_sats="100000026", fee_sats="301",
+              inputs=[dict(index=0, txid="d"*64, vout=3, prevout=dict(output, value_sats="100000327"))])
+    cursor = BTC_HASH + "." + ids[1] + ".25"
+    first = dict(tx, next_cursor=cursor, outputs=[dict(output, index=0)] +
+                 [dict(index=i, type="pubkey", value_sats="1") for i in range(1, 25)])
+    tx_path = base + "transactions/" + ids[1]
+    return {
+        "/api/usdb/v1/overview": dict(HEAD, anchors=ANCHORS, bitcoin_version=1),
+        base + "status": dict(data, pruned=True, prune_height=967000, txindex="disabled"),
+        base + "blocks": dict(data, items=items[:10], next_cursor=checkpoint + "10"),
+        base + "blocks?cursor=" + checkpoint + "10": dict(data, items=items[10:], next_cursor=checkpoint + "20"),
+        base + "block/967957": block,
+        base + "block/" + BTC_HASH: block,
+        base + "block/" + BTC_HASH + "?cursor=" + BTC_HASH + ".25":
+            dict(block, offset=25, txids=ids[25:], next_cursor=BTC_HASH + ".50"),
+        tx_path: (503, {"error": {"code": "BITCOIN_TXINDEX_REQUIRED"}}),
+        tx_path + "?block=" + BTC_HASH: first,
+        tx_path + "?block=" + BTC_HASH + "&cursor=" + cursor:
+            dict(tx, offset=25, inputs=[], outputs=[dict(index=25, type="pubkey", value_sats="1")]),
+        base + "transactions/" + ids[0] + "?block=" + BTC_HASH:
+            dict(data, header=header, size=200, weight=790, vsize=198, txid=ids[0], offset=0, coinbase=True,
+                 input_count=1, output_count=1, output_sats="100000001", inputs=[dict(index=0, coinbase=True)],
+                 outputs=[dict(output, index=0)]),
+    }
+
+
 def trend_sample(length=120):
     items = []
     after = int(REPORT["amounts"]["issued_after_atoms"])

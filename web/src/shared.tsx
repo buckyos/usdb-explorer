@@ -16,6 +16,9 @@ export const blockLink = (id: string) => prefix + "block/" + id
 export const anchorLink = (id: string) => prefix + "anchor/" + id
 export const btcLink = (id: string) => prefix + "btc/" + id
 
+export const btcBlockLink = (id: string) => prefix + "bitcoin/block/" + id
+export const btcTxLink = (id: string, block?: string) => prefix + "bitcoin/tx/" + id + (block ? "/" + block : "")
+
 export function CopyValue({value}: {value: string}) {
   const [status, setStatus] = useState("")
   return <span className="copy-value"><span>{value}</span>
