@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "output_dir": "../dapp_dist",
-  "pikg_file": "usdbexplorer-0.9.2.pikg",
+  "pikg_file": "usdbexplorer-0.9.3.pikg",
   "sub_pkgs": {
     "script": {"required": true, "source": {"type": "path", "path": "../dist"}}
   }

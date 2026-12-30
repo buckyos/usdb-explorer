@@ -1,3 +1,4 @@
+import {submitSearch} from "./navigation"
 import {activeNetwork} from "./networks"
 import {useEffect, useRef, useState} from "react"
 import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, ChartNoAxesCombined, Search, Star, Zap} from "lucide-react"
@@ -27,7 +28,7 @@ export function Navigation({active}: {active: string}) {
     <div className="nav-group" ref={menu}
       onKeyDown={e => {if (e.key === "Escape") {toggle(false); trigger.current?.focus()}}}>
       <button ref={trigger} aria-expanded={open} aria-controls="chain-menu" onClick={() => toggle(!open)}
-        className={current("blocks") || current("transactions") || current("accounts") || current("trends") || current("internal-transactions") ? "selected" : ""}>区块链<ChevronDown/></button>
+        className={current("blocks") || current("transactions") || current("accounts") || current("trends") || current("internal-transactions") ? "selected" : ""}>USDB<ChevronDown/></button>
       <div id="chain-menu" hidden={!open} onClick={() => toggle(false)}>
         <a href={prefix+"blocks"} aria-current={current("blocks")}><Box/>区块</a>
         <a href={prefix+"transactions"} aria-current={current("transactions")}><ArrowLeftRight/>交易</a>
@@ -60,11 +61,11 @@ export function Lookup({view, candidates, historical}: {view?: Overview, candida
         e.preventDefault()
         if (view) {
           if (!hash.test(id) && !height(id)) return setError("请输入 USDB 区块高度或完整区块哈希。")
-          location.hash = economicLink(id)
+          submitSearch(economicLink(id))
         } else if (passId(id)) {
-          location.hash = historical && candidates ? passLink(id, candidates) : currentPass(id)
+          submitSearch(historical && candidates ? passLink(id, candidates) : currentPass(id))
         } else if (height(id) && bitcoinRef(id) && Number(id) >= identity.btc_index_origin_height) {
-          location.hash = prefix + "passes/" + id
+          submitSearch(prefix + "passes/" + id)
         } else setError("请输入铭文 ID 或不低于 " + format(String(identity.btc_index_origin_height)) + " 的 BTC 高度。")
       }}>
         <Search/><input aria-label={view ? "查询区块经济" : "查询矿工证"} required maxLength={80}

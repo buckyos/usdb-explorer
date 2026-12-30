@@ -1,0 +1,23 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-navigation-return",
+  "type": "changed",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版网站和 BuckyOS App 使用 USDB 菜单，支持从详情返回原列表",
+  "details": [
+    "从列表或搜索进入详情后，可用左箭头返回原来的页面、分页和滚动位置。直接打开链接时提供站内上级入口，切换来源时丢弃旧来源的游标。",
+    "宽屏提供层级路径，窄窗口在箭头旁显示返回目标。入口模式、客户端版本和链上只读说明移至网络与数据源面板。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

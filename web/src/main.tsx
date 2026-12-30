@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { ArrowLeftRight, ArrowRight, Bitcoin, Box, Link2, RefreshCw, Search } from "lucide-react"
-import { app, address, hash, height, identity, load, overview, passId, ReadError, bitcoinRef,
+import { app, address, hash, height, identity, load, overview, reconcileIndex, passId, ReadError, bitcoinRef,
   type Block, type Detail, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
 import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
 import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
+import {indexStatus, showLag, type IndexStatus} from "./index-status"
+import {current, submitSearch, trail, useRoute} from "./navigation"
 import {NetworkPicker, PublicLink} from "./network-tools"
 import {activeNetwork, preference, rememberSource} from "./networks"
 import {Portals} from "./portals"
@@ -59,19 +61,16 @@ const messages: Record<string, string> = {
   SOURCE_UNAVAILABLE: "暂时无法连接数据源，请稍后重试。",
 }
 
-// Desktop adds its frame nonce to a bare app URL. Keep it out of chain routes.
-const frameLaunch = /^#bfp=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const current = () => !location.hash || (app && frameLaunch.test(location.hash)) ? "" :
-  location.hash.startsWith(prefix) ? location.hash.slice(prefix.length) : "invalid"
-
-type Data = {view: Overview, page: Page}
+type Data = {view: Overview, page: Page, index: IndexStatus}
 type State = {route: string, data?: Data, code?: string, source?: string}
 
 function useReader(route: string, sourceId: string) {
   const [state, set] = useState<State>({route})
-  const [attempt, reload] = useState(0)
+  const lag = useRef<IndexStatus["observation"]>(undefined)
+  const reload = useRef<() => void>(() => {})
   useEffect(() => {
     if (route === "saved") {
+      lag.current = undefined
       set({route})
       return
     }
@@ -87,6 +86,7 @@ function useReader(route: string, sourceId: string) {
     async function refresh() {
       stop()
       if (document.hidden || disposed) {
+        lag.current = undefined
         window.clearTimeout(expiry)
         if (app && !disposed) set({route})
         return
@@ -97,23 +97,32 @@ function useReader(route: string, sourceId: string) {
       try {
         if (route === "invalid") throw new ReadError("NETWORK_UNAVAILABLE")
         const scope = {sourceId, signal}
-        const view = await overview(scope)
-        const auth = view.auth
+        const sample = await overview(scope)
+        let {view} = sample
         if (signal.aborted) return
-        source = auth.source
-        if (app) {
-          const ms = auth.expires - Date.now()
-          if (ms <= 0) throw new ReadError("LOGIN_REQUIRED")
-          window.clearTimeout(expiry)
-          expiry = window.setTimeout(() => {
-            stop()
-            set({route, code: "LOGIN_REQUIRED"})
-          }, Math.min(ms, 2147483647))
-        }
+        source = view.auth.source
+        if (app && view.auth.expires <= Date.now()) throw new ReadError("LOGIN_REQUIRED")
         // After resolving a height, retries and shared links must use that exact block.
         const target = replay || /^(btc|passes)\//.test(route) ? current() : route
         const page = await load(target, view, scope)
         if (signal.aborted) return
+        let unsettled = false
+        if ((!route || route === "blocks") && page.blocks) {
+          const result = await reconcileIndex(sample, page.blocks, scope)
+          view = result.view
+          unsettled = result.unsettled
+          if (signal.aborted) return
+        }
+        if (app) {
+          const ms = view.auth.expires - Date.now()
+          if (ms <= 0) throw new ReadError("LOGIN_REQUIRED")
+          window.clearTimeout(expiry)
+          expiry = window.setTimeout(() => {
+            stop()
+            lag.current = undefined
+            set({route, code: "LOGIN_REQUIRED"})
+          }, Math.min(ms, 2147483647))
+        }
         const block = page.details?.[0]
         if (replay && block?.kind === "block" && current() === target) {
           history.replaceState(history.state, "", target.startsWith("anchor/") ? anchorLink(block.id) : economicLink(block.id))
@@ -124,11 +133,15 @@ function useReader(route: string, sourceId: string) {
         if (page.bitcoin && !target.includes("?") && current() === target) {
           history.replaceState(history.state, "", btcLink(page.bitcoin.id))
         }
-        set({route, data: {view, page}, source})
+        const incomplete = page.blockError || page.txError || page.partial
+        const index = indexStatus(view, incomplete ? undefined : lag.current, unsettled)
+        lag.current = incomplete ? undefined : index.observation
+        set({route, data: {view, page, index}, source})
         delay = 15000
       } catch (error) {
         if (signal.aborted) return
         stop()
+        lag.current = undefined
         const code = error instanceof ReadError ? error.message : "SOURCE_UNAVAILABLE"
         set({route, code, source})
         window.clearTimeout(expiry)
@@ -138,8 +151,13 @@ function useReader(route: string, sourceId: string) {
       // Historical replay is explicitly requested, never part of regular polling.
       if (!replay) next = window.setTimeout(refresh, delay + Math.random() * 1000)
     }
+    reload.current = () => {
+      if (replay) set({route})
+      void refresh()
+    }
     refresh()
     function visible() {
+      if (document.hidden) lag.current = undefined
       if (replay) {
         if (document.hidden) {
           stop()
@@ -155,12 +173,13 @@ function useReader(route: string, sourceId: string) {
     document.addEventListener("visibilitychange", visible)
     return () => {
       disposed = true
+      reload.current = () => {}
       stop()
       window.clearTimeout(expiry)
       document.removeEventListener("visibilitychange", visible)
     }
-  }, [route, attempt, sourceId])
-  return {state: state.route === route ? state : {route}, retry: () => {set({route}); reload(n => n + 1)}}
+  }, [route, sourceId])
+  return {state: state.route === route ? state : {route}, retry: () => reload.current()}
 }
 
 const message = (code: string) => Object.hasOwn(messages, code) ? messages[code] : messages.SOURCE_UNAVAILABLE
@@ -188,7 +207,7 @@ function SearchBox({bitcoin = false, indexed}: {bitcoin?: boolean, indexed: bool
         event.preventDefault()
         if (!target || (bitcoin && target === "address")) return setError(reverse ? "请输入 BTC 高度、64 位 BTC 区块哈希或铭文 ID。" : bitcoin ?
           "请输入 USDB 区块高度、完整区块哈希或铭文 ID。" : "请输入区块高度、完整地址、哈希或铭文 ID。")
-        location.hash = prefix + target + "/" + id
+        submitSearch(prefix + target + "/" + id)
       }}>
         <Search/><input aria-label="搜索链上数据" autoComplete="off" maxLength={80} value={value}
           onChange={event => { setValue(event.target.value); setError("") }}
@@ -223,13 +242,13 @@ function TxRow({tx, account}: {tx: Tx, account?: string}) {
   </div>
 }
 
-function Metrics({view}: {view: Overview}) {
-  const synced = view.indexed === view.head
-  const status = view.status === "empty" ? "尚未索引" : view.indexed === null ? "暂不可用" :
-    synced ? "已追上链头" : "索引落后"
+function Metrics({view, index}: {view: Overview, index: IndexStatus}) {
   return <div className="twins">
     <section className="panel">
-      <div className="section"><h2><Box/>{activeNetwork.name}</h2><span className={synced ? "pill" : "warn"}>{status}</span></div>
+      <div className="section"><h2><Box/>{activeNetwork.name}</h2><span
+        className={"index-status " + (index.normal ? "pill" : "warn")}>
+        {index.label}{index.gap !== null && index.gap > 0n && " · 相差 " + format(String(index.gap)) + " 块"}
+      </span></div>
       <div className="numbers">
         <div>USDB 链头<strong>{format(view.head)}</strong></div>
         <div>浏览器索引<strong>{count(view.indexed)}</strong></div>
@@ -397,16 +416,17 @@ function PassEvents({data, route}: {data: Events, route: string}) {
 }
 
 function ChainPage({data, route}: {data: Data, route: string}) {
-  const {view, page} = data
+  const {view, page, index} = data
   const indexed = !!view.anchors
-  const gap = view.indexed ? BigInt(view.head) - BigInt(view.indexed) : null
   const item = page.details?.[0]
   return <>
-    {gap !== null && gap > 0n && <p className="warning">索引落后 {format(String(gap))} 个区块，当前可查询到高度 {format(view.indexed!)}。</p>}
+    {index.delayed && showLag(route) && <p className="warning index-delay" role="status">
+      USDB 索引持续延迟，链头 #{format(view.head)}，已索引至 #{format(view.indexed!)}。最新记录可能稍后显示。
+    </p>}
     {(!route || route === "bitcoin") && <>
       <SearchBox key={route} bitcoin={!!route} indexed={indexed}/>
       {!route && <Portals view={view} page={page} route={route}/>}
-      <Metrics view={view}/>
+      <Metrics view={view} index={index}/>
       {view.anchors && <IndexCard index={view.anchors} head={view.head}/>}
       {(!view.anchors?.latest || view.anchors.latest.hash !== view.indexedHash) &&
       <div className="bridge"><span><Link2/>Bitcoin 历史状态与 USDB 出块</span>
@@ -453,73 +473,15 @@ function Client() {
   return <Explorer key={id} sourceId={id} select={select} temporary={temporary}/>
 }
 
-// A back navigation may revisit a cursor produced by another source.
-function activeRoute(sourceId: string) {
-  const route = current()
-  if (history.state?.sourceId !== undefined && history.state.sourceId !== sourceId) {
-    const first = route.split("?")[0]
-    history.replaceState(null, "", route === "invalid" ? location.href : prefix + first)
-    return first
-  }
-  if (route.includes("?") && !history.state?.sourceId)
-    history.replaceState({...history.state, sourceId}, "")
-  return route
-}
-
 function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id: string) => void, temporary: boolean}) {
-  const [route, navigate] = useState(() => activeRoute(sourceId))
-  const restore = useRef<number | null>(null)
+  const {route, restorePosition} = useRoute(sourceId)
   const {state, retry} = useReader(route, sourceId)
   const saved = route === "saved"
   const [reload, refresh] = useState(0)
   useEffect(() => {
-    let nextPage: {previous: true, rankOffset?: string, continuation?: Record<string, string | undefined>} | undefined
-    const original = history.scrollRestoration
-    history.scrollRestoration = "manual"
-    function remember(event: MouseEvent) {
-      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-      const link = event.target instanceof Element && event.target.closest("a")
-      if (!link || !link.hash.startsWith(prefix)) return
-      // Keep the first page pinned when following a row or a continuation from the live ranking.
-      const back = current() === "passes" ? link.getAttribute("data-return") : null
-      history.replaceState({...history.state, sourceId, y: window.scrollY}, "", back ?? location.href)
-      if (link.hasAttribute("data-next")) {
-        nextPage = {previous: true, rankOffset: link.getAttribute("data-rank-offset") ?? undefined}
-        if (link instanceof HTMLAnchorElement && link.dataset.total) {
-          const {offset, total, energy, id} = link.dataset
-          nextPage.continuation = {offset, total, energy, id}
-        }
-      }
-    }
-    function change() {
-      if (nextPage) history.replaceState({...nextPage, sourceId}, "")
-      nextPage = undefined
-      const target = activeRoute(sourceId)
-      restore.current = history.state?.y ?? 0
-      navigate(target)
-    }
-    document.addEventListener("click", remember)
-    window.addEventListener("hashchange", change)
-    return () => {
-      history.scrollRestoration = original
-      document.removeEventListener("click", remember)
-      window.removeEventListener("hashchange", change)
-    }
-  }, [sourceId])
-  function restorePosition() {
-    if (restore.current === null) return
-    document.querySelector("main")?.focus({preventScroll: true})
-    window.scrollTo(0, restore.current)
-    restore.current = null
-  }
-  useEffect(() => {
     if (state.data || state.code) restorePosition()
   }, [state])
-  const section = route.split(/[/?]/)[0]
-  const active = route.split("?")[0].endsWith("/internal-transactions") ? "internal-transactions" :
-    ["anchor", "btc"].includes(section) ? "bitcoin" :
-    ["pass", "history"].includes(section) ? "passes" :
-    section === "address" ? "accounts" : section === "block" ? "blocks" : section === "transaction" ? "transactions" : section
+  const {active, path} = trail(route, state.data?.page)
   const source = saved ? (app ? "当前应用的私有存储" : "当前浏览器") :
     state.source ?? (state.code ? "尚未核对" : "等待连接")
   return <>
@@ -529,11 +491,14 @@ function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id:
       <NetworkPicker id={sourceId} view={state.data?.view} saved={saved} select={select}/>
     </div></header>
     <div className="wrap">
-      <aside><span>{app ? "BuckyOS App" : "公开网站"} · {saved ? "个人收藏" : "只读"}
-          {!saved && sourceId && sourceId !== "default" && <b className="source-badge">{sourceId}</b>}</span>
-        {route && <a href={prefix}>{route === "invalid" ? "进入" + activeNetwork.name : "返回概览"}</a>}
-        {state.data && <PublicLink route={route} {...state.data}/>}
-        <button onClick={saved ? () => refresh(n => n+1) : retry}><RefreshCw/>刷新</button></aside>
+      <aside>
+        {path}
+        {!saved && sourceId && sourceId !== "default" && <b className="source-badge">{sourceId}</b>}
+        <div className="page-actions">
+          {state.data && <PublicLink route={route} {...state.data}/>}
+          <button onClick={saved ? () => refresh(n => n+1) : retry}><RefreshCw/>刷新</button>
+        </div>
+      </aside>
       {temporary && <p className="warning">无法保存来源选择，重新加载后请核对来源。</p>}
       <main tabIndex={-1}>{saved ? <Favorites key={reload} onReady={restorePosition}/> : state.code ?
         <>{route === "passes" && state.code === "NOT_FOUND" && <Lookup/>}
@@ -541,7 +506,7 @@ function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id:
           <p>{route === "passes" && state.code === "NOT_FOUND" ?
             "数据源没有提供候选列表，仍可尝试按铭文 ID 查询。" : message(state.code)}</p>
           {route.includes("?") && <a href={prefix+route.split("?")[0]}>第一页</a>}
-          {active === "internal-transactions" && section !== active &&
+          {active === "internal-transactions" && route.split(/[/?]/)[0] !== active &&
             <a href={prefix + route.split("/").slice(0, 2).join("/")}>返回详情</a>}
           {active === "bitcoin" && <a href={prefix+"bitcoin"}>返回 Bitcoin 查询</a>}
           {active === "passes" && route !== "passes" && <a href={prefix+"passes"}>返回矿工证中心</a>}

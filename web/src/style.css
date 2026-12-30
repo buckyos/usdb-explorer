@@ -47,6 +47,7 @@ strong { display: block; line-height: 1.3; font-size: 28px; margin: 4px 0 }
 small { display: block; font-size: 13px; color: var(--muted) }
 .pill { color: var(--good); font-weight: 550; font-size: 13px }
 .pill::before { background: currentColor }
+.index-status { text-align: right; overflow-wrap: anywhere }
 .columns { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .panel { padding: 0 24px 6px }
 main > .panel + .panel, main > p { margin-top: 18px }
@@ -138,7 +139,6 @@ dialog p { margin-top: 14px }
   .network svg { width: 14px }
   form svg { display: none }
 }
-aside button { margin-left: auto }
 dd a, strong, footer span { max-width: 100%; overflow-wrap: anywhere }
 /* Network panels share geometry. Bitcoin state is independent of the USDB head. */
 nav svg, .bitcoin h2 svg, .section a svg.lucide-bitcoin { color: #b4610e }
@@ -149,7 +149,7 @@ nav svg, .bitcoin h2 svg, .section a svg.lucide-bitcoin { color: #b4610e }
 .hero p:not(:empty) { margin-top: 8px; font-size: 13px }
 .twins, .numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .twins { gap: 18px; margin-top: 18px }
-.twins .section { min-height: 54px }
+.twins .section { min-height: 54px; flex-wrap: wrap; gap: 4px; padding-block: 8px }
 .numbers { padding-bottom: 12px; font-size: 13px; color: var(--muted) }
 .numbers strong { color: var(--ink); font-size: 24px; line-height: 1.24 }
 .numbers > div + div { border-left: 1px solid var(--edge); padding-left: 24px }
@@ -498,17 +498,35 @@ nav a > .lucide-star { color: currentColor; width: 16px }
 .directory details { margin: 16px 0 12px }
 .directory summary { cursor: pointer; color: var(--accent) }
 .directory dl div { min-height: 42px; font-size: 13px }
-.source-badge { color: var(--accent); margin-left: 8px; overflow-wrap: anywhere }
-aside { flex-wrap: wrap }
-aside .share ~ button, aside dialog button { margin-left: 0 }
+.about-client { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--edge) }
+.about-client small { margin-top: 4px }
+.source-badge { color: var(--accent); padding: 2px 7px; border-radius: 6px; background: var(--tint);
+  max-width: 24%; overflow-wrap: anywhere }
+aside { flex-wrap: wrap; padding-block: 6px }
+.back { display: inline-flex; align-items: center; flex: none; min-height: 36px; padding: 0 12px;
+  border: 1px solid #d3dcf1; background: white; color: var(--accent); gap: 6px; border-radius: 10px; font-weight: 600 }
+.back:hover { text-decoration: none; background: var(--tint); border-color: #bdc9f9 }
+.page-actions, .breadcrumbs, .breadcrumbs li { display: flex; align-items: center }
+.page-actions { margin-left: auto; gap: 18px }
+.breadcrumbs { list-style: none; margin: 0; padding: 0; min-width: 0; gap: 10px }
+.breadcrumbs li + li::before { content: ""; width: 6px; height: 6px; margin-right: 12px;
+  border-top: 1.5px solid #90a0bd; border-right: 1.5px solid #90a0bd; transform: rotate(45deg) }
+.breadcrumbs [aria-current] { color: var(--ink); font-weight: 550 }
+@media (max-width: 800px) {
+  .breadcrumbs { display: none }
+  .back::after { content: attr(data-destination); margin-left: -6px }
+  .page-actions { gap: 12px }
+}
 .public-link textarea { width: 100%; padding: 10px; border: 1px solid var(--edge); border-radius: 8px;
   margin: 12px 0 0; color: var(--ink); resize: vertical }
 @media (max-width: 540px) {
   .directory { padding-inline: 14px }
   .network-tabs .choice { flex-wrap: wrap; padding: 10px; font-size: 13px }
-  aside:has(.share) { padding-block: 6px; column-gap: 10px }
-  aside:has(.share) > span { width: 100% }
-  aside .share, aside .share ~ button { gap: 3px }
+  .page-actions .share { width: 34px; justify-content: center }
+  .page-actions .share > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .page-actions { gap: 5px }
+  .back { padding-inline: 8px }
+  .source-badge { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 }
 
 .portals { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 22px;

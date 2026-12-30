@@ -3,6 +3,7 @@ import {Check, ChevronDown, ClipboardCheck, Globe, Link2, Server} from "lucide-r
 import {activeNetwork, app, identity, networks, type Directory} from "./networks"
 import {readDirectory, snapshotPath, type Overview, type Page} from "./read"
 import {Info, format, prefix} from "./shared"
+import {version} from "../package.json"
 
 type PickerProps = {
   id: string, view?: Overview, saved: boolean, select: (id: string) => void
@@ -70,6 +71,10 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
           ["创世哈希", identity.genesis_hash], ["Bitcoin 网络", "主网 · 只读"]]}/>
       </details>
       <small>公开分享站点 · {directory?.publicBase ?? "未配置"}</small>
+      <div className="about-client">
+        <b>{app ? "BuckyOS App" : "公开网站"} · USDB Explorer {version}</b>
+        <small>链上数据只读。节点管理请使用 USDBNode。</small>
+      </div>
     </dialog>
   </>
 }
@@ -113,9 +118,10 @@ function Share({path, base, expires}: {path: string, base: string | null, expire
       dialog.current?.showModal()
     }
   }
+  const label = base ? "复制公开链接" : "公开链接未配置"
   return <>
-    <button className="share" aria-label={base ? "复制公开链接" : "公开链接未配置"} onClick={copy} onBlur={() => setCopied(false)}>
-      {copied ? <ClipboardCheck/> : <Link2/>}<span aria-live="polite">{!base ? "公开链接未配置" : copied ? "已复制公开链接" : "复制公开链接"}</span>
+    <button className="share" aria-label={label} title={label} onClick={copy} onBlur={() => setCopied(false)}>
+      {copied ? <ClipboardCheck/> : <Link2/>}<span aria-live="polite">{copied ? "已复制公开链接" : label}</span>
     </button>
     <dialog className="public-link" aria-label="公开链接" ref={dialog}>
       <div className="section"><h2>公开链接</h2><button onClick={() => dialog.current?.close()}>关闭</button></div>

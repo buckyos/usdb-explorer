@@ -735,19 +735,24 @@ main.main()
 
     @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
     def test_network_and_links(self):
-        self.browsers(directory=True)
+        self.browsers("directory")
 
-    def browsers(self, directory=False):
+    @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
+    def test_navigation_and_index_status(self):
+        self.browsers("navigation")
+
+    def browsers(self, scenario="browsing"):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as driver:
             browser = driver.chromium.launch(executable_path=os.environ["EXPLORER_CHROMIUM"], timeout=10000)
             try:
                 for mode in ("app", "website"):
-                    self.review(browser, mode, directory)
+                    self.review(browser, mode, scenario)
             finally:
                 browser.close()
 
-    def review(self, browser, mode, directory):
+    def review(self, browser, mode, scenario):
+        directory = scenario == "directory"
         context = browser.new_context(viewport={"width": 538, "height": 346})
         page = context.new_page()
         page.set_default_timeout(5000)
@@ -811,6 +816,12 @@ main.main()
         page.goto(base + ("/" if mode == "app" else "/preview/"))
         page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 3)
+        if scenario == "navigation":
+            self.review_navigation(page, mode)
+            self.review_index(page, mode, requests)
+            context.close()
+            self.assertEqual(errors, [])
+            return
         if directory:
             if mode == "app":
                 self.assertIn("HTTP 未加密", page.locator("footer").inner_text())
@@ -857,7 +868,7 @@ main.main()
         page.get_by_text("上一页", exact=True).click()
         page.get_by_text("转出 · 执行成功", exact=True).wait_for()
         self.app.tokens = 24
-        toggle = page.get_by_role("button", name="区块链")
+        toggle = page.get_by_role("button", name="USDB", exact=True)
         toggle.click()
         toggle.press("Escape")
         self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
@@ -943,6 +954,158 @@ main.main()
         context.close()
         self.assertEqual(errors, [])
 
+    def review_navigation(self, page, mode):
+        site = page.url.split("#")[0]
+        root = site + "#/" + NETWORK["bundle_id"] + "/"
+        back = page.locator(".back")
+        crumbs = page.locator(".breadcrumbs")
+        self.assertNotIn("链上数据只读", page.locator("body").inner_text())
+        page.locator("button.network").click()
+        about = page.locator(".about-client")
+        self.assertIn("BuckyOS App" if mode == "app" else "公开网站", about.inner_text())
+        self.assertIn("链上数据只读", about.inner_text())
+        page.keyboard.press("Escape")
+        page.locator("input").fill(ADDRESS)
+        page.locator("input").press("Enter")
+        page.get_by_text("转出 · 执行成功", exact=True).wait_for()
+        self.assertEqual(back.get_attribute("aria-label"), "返回概览")
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("转出 · 待打包", exact=True).wait_for()
+        self.assertEqual(back.get_attribute("aria-label"), "返回上一页")
+        second = page.url
+        row = page.locator(".activity a[href*='/transaction/']").first
+        row.scroll_into_view_if_needed()
+        y = page.evaluate("scrollY")
+        self.assertGreater(y, 0)
+        row.click()
+        page.get_by_role("heading", name="交易详情").wait_for()
+        self.assertEqual(back.get_attribute("aria-label"), "返回地址详情")
+        self.assertFalse(crumbs.is_visible())
+        self.assertTrue(back.locator("svg").is_visible())
+        for width in (320, 538, 1280):
+            page.set_viewport_size({"width": width, "height": 346 if width < 800 else 760})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder := os.getenv("EXPLORER_SCREENSHOTS"):
+                page.screenshot(path=str(Path(folder) / f"{mode}-m5-return-{width}.png"))
+        self.assertTrue(crumbs.is_visible())
+        self.assertEqual(crumbs.locator("a").get_attribute("href"), "#/" + NETWORK["bundle_id"] + "/transactions")
+        page.set_viewport_size({"width": 538, "height": 346})
+        back.press("Enter")
+        page.get_by_text("转出 · 待打包", exact=True).wait_for()
+        self.assertEqual(page.url, second)
+        page.wait_for_function("y => Math.abs(scrollY - y) <= 1", arg=y)
+        self.assertTrue(page.evaluate("document.activeElement === document.querySelector('main')"))
+        self.app.tokens = 24
+        page.goto(root + "block/154516")
+        page.get_by_text("块内交易", exact=True).wait_for()
+        self.assertEqual(back.get_attribute("href"), "#/" + NETWORK["bundle_id"] + "/blocks")
+        length = page.evaluate("history.length")
+        back.click()
+        page.get_by_text("最新区块", exact=True).wait_for()
+        self.assertEqual(page.url, root + "blocks")
+        self.assertEqual(page.evaluate("history.length"), length)
+        page.set_viewport_size({"width": 1280, "height": 760})
+        page.get_by_text("#154,516", exact=True).click()
+        page.get_by_text("块内交易", exact=True).wait_for()
+        crumbs.get_by_text("区块列表", exact=True).click()
+        page.get_by_text("最新区块", exact=True).wait_for()
+        self.assertEqual(back.get_attribute("aria-label"), "返回区块详情")
+        page.locator("nav").get_by_text("概览", exact=True).click()
+        page.locator(".index-status").wait_for()
+
+    def review_index(self, page, mode, requests):
+        # Only advance the monotonic observation clock, leaving SSO expiry and polling real.
+        page.evaluate("performance.now = () => window.sampleTime")
+        height = int(HEAD["chain"]["height"])
+        data = self.upstream.data
+        count = 0
+
+        def observe(gap, seconds, expected, warning=False, overview=None, reads=1):
+            nonlocal count
+            count += 1
+            stamp = f"2026-12-30T01:04:{count:02}"
+            chain = dict(HEAD["chain"], height=str(height + gap), hash=TX if gap else HASH)
+            data[OVERVIEW] = dict(overview or dict(HEAD, chain=chain), updated_at=stamp + "Z")
+            self.app.tokens = 24
+            before = len(requests)
+            page.evaluate("value => window.sampleTime = value", seconds * 1000)
+            page.get_by_text("刷新", exact=True).click()
+            page.locator("footer").get_by_text(stamp.replace("T", " ") + " UTC").wait_for()
+            self.assertEqual(page.locator(".index-status").inner_text(), expected)
+            self.assertEqual(page.locator(".index-delay").count(), int(warning))
+            self.assertEqual(sum(p.endswith("/overview") for p in requests[before:]), reads)
+
+        self.assertEqual(page.locator(".index-status").inner_text(), "已同步")
+        for gap in (1, 2, 3, 10):
+            observe(gap, gap, ("正常" if gap <= 2 else "同步中") + f" · 相差 {gap} 块")
+            self.assertTrue(page.get_by_text("#154,516", exact=True).is_visible())
+        if folder := os.getenv("EXPLORER_SCREENSHOTS"):
+            observe(1, 12, "正常 · 相差 1 块")
+            page.screenshot(path=str(Path(folder) / f"{mode}-m5-normal.png"))
+        syncing = "同步中 · 相差 11 块"
+        for seconds in (20, 50, 79):
+            observe(11, seconds, syncing)
+        observe(11, 80, "索引延迟 · 相差 11 块", warning=True)
+        if folder := os.getenv("EXPLORER_SCREENSHOTS"):
+            page.screenshot(path=str(Path(folder) / f"{mode}-m5-delay.png"))
+        page.locator("nav").get_by_text("Bitcoin", exact=True).click()
+        page.get_by_role("heading", name="探索 Bitcoin 与 USDB").wait_for()
+        self.assertEqual(page.locator(".index-delay").count(), 0)
+        page.locator("nav").get_by_text("概览", exact=True).click()
+        page.locator(".index-delay").wait_for()
+        page.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', {value:true, configurable:true})
+            document.dispatchEvent(new Event('visibilitychange'))
+            delete document.hidden
+            document.dispatchEvent(new Event('visibilitychange'))
+        }""")
+        page.locator(".index-status").get_by_text(syncing, exact=True).wait_for()
+        observe(11, 110, syncing)
+        observe(11, 162, syncing)
+        observe(2, 182, "正常 · 相差 2 块")
+        observe(11, 202, syncing)
+        observe(11, 226, syncing)
+        data[OVERVIEW] = (503, {"error": {"code": "SOURCE_UNAVAILABLE"}})
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("暂时无法连接数据源", exact=False).wait_for()
+        self.assertEqual(page.locator(".index-status").count(), 0)
+        observe(11, 264, syncing)
+        observe(0, 266, "已同步")
+        observe(0, 268, "尚未索引", overview=dict(HEAD, explorer=dict(status="empty")))
+        observe(0, 270, "暂不可用", overview=dict(HEAD, explorer=dict(status="unavailable")))
+        stale = dict(HEAD["explorer"], height=str(height-1), hash=BLOCK["parent_hash"])
+        observe(0, 272, "已同步", overview=dict(HEAD, explorer=stale))
+        self.assertEqual(page.locator(".numbers strong").nth(1).inner_text(), "154,516")
+        intermediate = dict(HEAD, explorer=stale, chain=dict(HEAD["chain"], height=str(height+1), hash=TX))
+        observe(0, 274, "采样更新中", overview=intermediate, reads=2)
+        self.assertEqual(page.locator(".numbers strong").nth(1).inner_text(), "154,515")
+        # A block mined between the two upstream reads can put the index ahead.
+        old_head = dict(HEAD["chain"], height=str(height-1), hash=BLOCK["parent_hash"])
+        ahead = dict(HEAD, chain=old_head)
+        samples = iter([ahead, dict(HEAD, updated_at="2026-12-30T01:05:00Z")])
+
+        def sample(route):
+            data[OVERVIEW] = next(samples)
+            route.fallback()
+
+        page.route("**/overview", sample, times=2)
+        before = len(requests)
+        page.get_by_text("刷新", exact=True).click()
+        page.locator("footer").get_by_text("01:05:00 UTC", exact=False).wait_for()
+        self.assertEqual(page.locator(".index-status").inner_text(), "已同步")
+        self.assertEqual(sum(p.endswith("/overview") for p in requests[before:]), 2)
+        before = len(requests)
+        data[OVERVIEW] = ahead
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("浏览器索引高于当前链头", exact=False).wait_for()
+        self.assertEqual(len(requests) - before, 2)
+        data[OVERVIEW] = dict(HEAD, explorer=stale, chain=dict(HEAD["chain"], hash=TX))
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("同一高度的区块哈希不一致，已暂停展示。", exact=True).wait_for()
+        self.assertEqual(page.locator(".row").count(), 0)
+        data[OVERVIEW] = HEAD
+        self.app.tokens = 24
+
     def review_network(self, page, requests, mode):
         site = page.url.split("#")[0]
         prefix = "#/" + NETWORK["bundle_id"] + "/"
@@ -989,7 +1152,7 @@ main.main()
         page.goto(root + "address/" + ADDRESS)
         page.get_by_text("下一页", exact=True).click()
         page.get_by_text("转出 · 待打包", exact=True).wait_for()
-        page.get_by_text("返回概览", exact=True).click()
+        page.locator("nav").get_by_text("概览", exact=True).click()
         page.get_by_text("探索 USDB 网络", exact=True).wait_for()
         picker.click()
         west.click()
@@ -1146,7 +1309,7 @@ main.main()
     def review_trends(self, page, requests, mode, folder):
         nav = page.locator("nav")
         start = len(requests)
-        nav.get_by_role("button", name="区块链").click()
+        nav.get_by_role("button", name="USDB", exact=True).click()
         nav.get_by_text("统计与趋势", exact=True).click()
         page.get_by_text("覆盖 24 / 24 块", exact=True).wait_for()
         page.get_by_text("平均出块间隔 5.00 秒", exact=True).wait_for()
@@ -1354,7 +1517,7 @@ main.main()
                 if folder:
                     page.screenshot(path=str(Path(folder) / f"{mode}-{name}-{width}.png"), full_page=True)
 
-        nav.get_by_role("button", name="区块链").click()
+        nav.get_by_role("button", name="USDB", exact=True).click()
         nav.get_by_text("账户排行", exact=True).click()
         text("余额排名").wait_for()
         self.assertIn("9,007,199,254,740,993", page.locator(".accounts tbody tr").first.inner_text())
@@ -1391,10 +1554,10 @@ main.main()
         text("下一页").click()
         page.locator(".call-index").get_by_text("#1", exact=True).wait_for()
         self.assertIn("transaction_index=0&index=2", requests[-1])
-        text("返回地址详情").click()
+        page.get_by_role("link", name="查看地址详情", exact=True).click()
         text("地址详情").wait_for()
         self.app.tokens = 24
-        nav.get_by_role("button", name="区块链").click()
+        nav.get_by_role("button", name="USDB", exact=True).click()
         nav.get_by_text("内部交易", exact=True).click()
         text("调用失败").wait_for()
         self.assertEqual(page.locator(".call-index").all_text_contents(), ["#3", "#2"])
@@ -1511,7 +1674,7 @@ main.main()
         self.app.tokens = 24
         previous = sum("economics" in path for path in requests)
         nav.get_by_text("经济", exact=True).click()
-        page.get_by_text("区块经济", exact=True).wait_for()
+        page.get_by_role("heading", name="区块经济", exact=True).wait_for()
         self.assertEqual(sum("economics" in path for path in requests), previous)
         page.locator("input").fill("154516")
         page.locator("input").press("Enter")

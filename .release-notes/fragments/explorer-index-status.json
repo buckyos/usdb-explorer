@@ -1,0 +1,23 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-index-status",
+  "type": "fixed",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "减少 USDB 索引短暂落后时反复出现的提示",
+  "details": [
+    "相差 1 至 2 块显示正常，3 至 10 块显示同步中。连续观测到相差超过 10 块至少 60 秒后，在依赖该索引的页面提示延迟。切换来源、断连或隐藏页面后重新计时。",
+    "核对最新区块和概览的采样差异。只有匹配链头哈希时才根据列表更新显示高度。同高哈希冲突或来源身份不符时立即停止展示。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

@@ -1,3 +1,4 @@
+import {submitSearch} from "./navigation"
 import {activeNetwork} from "./networks"
 import {useState} from "react"
 import {ArrowRight, FileCode2, GitBranch, ListOrdered, Search, UserRound} from "lucide-react"
@@ -14,8 +15,8 @@ function ListSearch({accounts}: {accounts: boolean}) {
     <form role="search" onSubmit={event => {
       event.preventDefault()
       const value = input.trim().toLowerCase()
-      if (address.test(value)) location.hash = accounts ? prefix + "address/" + value : callsLink("address", value)
-      else if (!accounts && hash.test(value)) location.hash = callsLink("transaction", value)
+      if (address.test(value)) submitSearch(accounts ? prefix + "address/" + value : callsLink("address", value))
+      else if (!accounts && hash.test(value)) submitSearch(callsLink("transaction", value))
       else setError(accounts ? "请输入完整的 USDB 地址。" : "请输入完整的 USDB 地址或交易哈希。")
     }}>
       <Search/><input aria-label={accounts ? "查看地址详情" : "查询内部交易"} value={input} required
@@ -93,7 +94,7 @@ export function ChainLists({page, view, route}: {page: Page, view: Overview, rou
     </section>
     {subject && <div className="bridge list-subject">
       <CopyValue value={subject.id}/>
-      <a href={prefix + (subject.kind === "tx" ? "transaction/" : "address/") + subject.id}>返回{subject.kind === "tx" ? "交易" : "地址"}详情 <ArrowRight/></a>
+      <a href={prefix + (subject.kind === "tx" ? "transaction/" : "address/") + subject.id}>查看{subject.kind === "tx" ? "交易" : "地址"}详情 <ArrowRight/></a>
       <a href={prefix+"internal-transactions"}>全部内部交易</a>
     </div>}
     {subject?.kind === "tx" && subject.status === "执行失败" &&

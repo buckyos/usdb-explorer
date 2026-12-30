@@ -163,7 +163,7 @@ function read(operation: Operation, scope: ReadScope, id = "", page = "", pinned
   return get(path + (params.size ? "?" + params : ""), scope)
 }
 
-export async function overview(scope: ReadScope) {
+async function sampleOverview(scope: ReadScope) {
   const data = await read("overview", scope)
   check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
   const network = object(data.network)
@@ -177,7 +177,6 @@ export async function overview(scope: ReadScope) {
   if (indexed !== null) {
     check(typeof explorer.height === "string")
     check(head !== indexed || headHash === indexedHash, "CHAIN_CONFLICT")
-    check(BigInt(indexed) <= BigInt(head), "RECHECK_HEAD")
   }
   const state = text(btc.status, /^(ready|syncing|unavailable)$/)
   let stable = null, committed = null
@@ -192,7 +191,34 @@ export async function overview(scope: ReadScope) {
   return {auth: session(data.client_session, scope.sourceId), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
     stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
 }
-export type Overview = Awaited<ReturnType<typeof overview>>
+export type Overview = Awaited<ReturnType<typeof sampleOverview>>
+
+// The gateway samples RPC before the index. A new block can appear between reads.
+async function recheck(scope: ReadScope, previous?: Overview) {
+  const fresh = await sampleOverview(scope)
+  if (previous) {
+    check(fresh.auth.source === previous.auth.source, "SOURCE_UNKNOWN")
+    checkBlockHash(previous.head, previous.headHash, fresh)
+    if (previous.indexed !== null) checkBlockHash(previous.indexed, previous.indexedHash!, fresh)
+  }
+  check(fresh.indexed === null || BigInt(fresh.indexed) <= BigInt(fresh.head), "RECHECK_HEAD")
+  return fresh
+}
+
+type Sample = {view: Overview, rechecked: boolean}
+
+export async function overview(scope: ReadScope): Promise<Sample> {
+  let view: Overview | undefined
+  try {
+    view = await sampleOverview(scope)
+    if (view.indexed === null || BigInt(view.indexed) <= BigInt(view.head))
+      return {view, rechecked: false}
+  } catch (error) {
+    // The Worker already rejects inverted checkpoints without exposing the sample.
+    if (codeOf(error) !== "RECHECK_HEAD" || scope.signal.aborted) throw error
+  }
+  return {view: await recheck(scope, view), rechecked: true}
+}
 
 function party(value: unknown) {
   return value == null ? null : text(object(value).hash, address)
@@ -201,11 +227,15 @@ function party(value: unknown) {
 const optional = (value: unknown, bits = 64) => value == null ? null : decimal(value, bits)
 const gas = (row: RecordData) => ({used: optional(row.gas_used), limit: optional(row.gas_limit)})
 
+function checkBlockHash(n: string, id: string, view: Overview) {
+  check(n !== view.indexed || id === view.indexedHash, "CHAIN_CONFLICT")
+  check(n !== view.head || id === view.headHash, "CHAIN_CONFLICT")
+}
+
 function block(row: RecordData, view: Overview) {
   const id = text(row.hash, hash), n = decimal(row.height)
   check(n !== "0" || id === identity.genesis_hash, "NETWORK_MISMATCH")
-  check(n !== view.indexed || id === view.indexedHash, "CHAIN_CONFLICT")
-  check(n !== view.head || id === view.headHash, "CHAIN_CONFLICT")
+  checkBlockHash(n, id, view)
   return {kind: "block" as const, id, height: n, miner: party(row.miner), ...gas(row),
     parent: row.parent_hash == null ? null : text(row.parent_hash, hash),
     count: decimal(row.transactions_count), time: timestamp(row.timestamp)}
@@ -629,6 +659,26 @@ async function list(kind: Listing, view: Overview, scope: ReadScope, page = "", 
     if (fatal(code)) throw error
     return kind === "blocks" ? {blockError: code} : {txError: code}
   }
+}
+
+// Check the first page only. Share one extra overview request with the initial
+// sample, never repeat lists, pagination or historical replay.
+export async function reconcileIndex(sample: Sample, blocks: Block[], scope: ReadScope) {
+  let {view} = sample
+  const latest = blocks[0]
+  if (!latest || view.indexed === null || BigInt(latest.height) <= BigInt(view.indexed))
+    return {view, unsettled: false}
+  if (latest.height !== view.head && !sample.rechecked) {
+    view = await recheck(scope, view)
+    for (const row of blocks) checkBlockHash(row.height, row.id, view)
+  }
+  check(view.indexed !== null, "INDEX_UNAVAILABLE")
+  check(BigInt(latest.height) <= BigInt(view.head), "RECHECK_HEAD")
+  // An intermediate row has no matching checkpoint. Keep the verified heights.
+  if (latest.height !== view.head)
+    return {view, unsettled: BigInt(latest.height) > BigInt(view.indexed)}
+  check(latest.id === view.headHash, "CHAIN_CONFLICT")
+  return {view: {...view, indexed: latest.height, indexedHash: latest.id}, unsettled: false}
 }
 
 export async function load(route: string, view: Overview, scope: ReadScope): Promise<Page> {
