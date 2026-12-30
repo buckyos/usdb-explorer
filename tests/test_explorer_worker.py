@@ -17,7 +17,7 @@ from unittest.mock import Mock, patch
 from common.explorer_client import (
     ADDRESS, BLOCK, HASH, HEAD, HOST, INSTANCE, NETWORK, POLICY, ROOT, TX, ZONE,
     ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
-    ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
+    CANDIDATES, PASSES, PINNED, LAST, LAST_PAGE, ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
     cookie, local_tls, running, source,
 )
 import main as worker
@@ -74,6 +74,55 @@ class PolicyTest(unittest.TestCase):
                 verifier("token", INSTANCE)
             reply.read.return_value = b'{"sys":[42],"result":true,"error":"failed"}'
             self.assertFalse(verifier("token", INSTANCE))
+
+    def test_candidate_snapshot_and_order(self):
+        path = lambda url: source.request_path(PREFIX + "passes" + url[len(PASSES):])[2]
+        for url in (PASSES, PASSES + "?height=967957", PINNED, LAST):
+            self.assertEqual(path(url), url)
+        for url in ("?state=" + "0"*64, "?cursor=x", "?height=-1", "?height=1&height=1", "?height=4294967296",
+                    "?height=1&state=" + "1"*64 + "&cursor=" + "a"*4097, "?limit=100"):
+            with self.assertRaises(source.Fault):
+                path(PASSES + url)
+        self.assertEqual(source.candidate_page(LAST_PAGE, LAST, POLICY)["items"][0]["effective_energy"], "500")
+        empty = dict(CANDIDATES, total="0", items=[], next_cursor=None)
+        self.assertEqual(source.candidate_page(empty, PINNED, POLICY)["items"], [])
+        item = PROFILE["pass"]
+        for changes in (dict(items=[item, item]), dict(items=[dict(item, state="burned")]),
+                        dict(items=[dict(item, pass_kind="collab")]), dict(items=[dict(item, level=256)]),
+                        dict(items=[dict(item, raw_energy=str(2**128))]), dict(items=[dict(item, difficulty_factor_bps=10001)]),
+                        dict(items=CANDIDATES["items"][::-1]), dict(items=[item, dict(item, pass_id="0"*64+"i0")]),
+                        dict(items=[]), dict(next_cursor=None), dict(selection_rule="other"),
+                        dict(external_state=dict(PROFILE["external_state"], system_state_id="4"*64))):
+            with self.assertRaises(source.Fault):
+                source.candidate_page(dict(CANDIDATES, **changes), PINNED, POLICY)
+        with self.assertRaises(source.Fault):
+            source.candidate_page(CANDIDATES, LAST, POLICY)
+
+    def test_miner_relationships(self):
+        data = dict(PROFILE, **{"pass": dict(PROFILE["pass"], pass_kind="collab", state="consumed")},
+                    inscription=dict(PROFILE["inscription"], pass_kind="collab", state="consumed",
+                                     leader_pass_id="7"*64+"i0", leader_btc_addr="bc1qleader"))
+        self.assertEqual(source.pass_detail(data, PASS, HISTORY, POLICY)["inscription"], data["inscription"])
+        for changes in (dict(prev=[PASS]*101), dict(prev=["bad"]), dict(leader_pass_id="not-a-pass")):
+            with self.assertRaises(source.Fault):
+                source.pass_detail(dict(data, inscription=dict(data["inscription"], **changes)), PASS, HISTORY, POLICY)
+
+    def test_transaction_allocations(self):
+        def read(**changes):
+            return source.economics(dict(schema_version=source.SCHEMA, economics=dict(REPORT, **changes)), HASH, POLICY)["economics"]
+        tx = REPORT["transactions"][0]
+        self.assertEqual(read(transactions=[dict(tx, status=0, private="hidden")])["transactions"], [dict(tx, status=0)])
+        for changes in (dict(gas_used="1"), dict(status=2), dict(dao_fee_atoms="1"), dict(fee_route="miner_only"),
+                        dict(effective_gas_price_atoms=str(2**256)), dict(fee_route="other")):
+            with self.assertRaises(source.Fault):
+                read(transactions=[dict(tx, **changes)])
+        for changes in (dict(amounts=dict(REPORT["amounts"], issued_after_atoms="0")),
+                        dict(transactions=[]), dict(transactions=[tx, tx]), dict(dividend="0x"+"0"*40),
+                        dict(versions=dict(REPORT["versions"], feeSplitPolicyVersion=0))):
+            with self.assertRaises(source.Fault):
+                read(**changes)
+        zero = dict(REPORT["amounts"], fees_atoms="0", miner_fees_atoms="0", dao_fees_atoms="0")
+        self.assertEqual(read(transactions=[], amounts=zero)["transactions"], [])
 
     def test_paging_boundaries(self):
         for path in ("blocks?items_count=1", "blocks?block_number=1&items_count=0",
@@ -393,6 +442,11 @@ class IntegrationTest(unittest.TestCase):
         page.get_by_text("上一页", exact=True).click()
         page.get_by_text("转出 · 执行成功", exact=True).wait_for()
         self.app.tokens = 24
+        toggle = page.get_by_role("button", name="区块链")
+        toggle.click()
+        toggle.press("Escape")
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+        toggle.click()
         page.locator("nav").get_by_text("区块", exact=True).click()
         page.get_by_text("下一页", exact=True).click()
         page.get_by_text("#154,515", exact=True).wait_for()
@@ -439,6 +493,8 @@ class IntegrationTest(unittest.TestCase):
         self.app.tokens = 24
         self.review_dual_chain(page, requests, mode, folder)
         self.app.tokens = 24
+        self.review_miner_and_economics(page, requests, mode, folder)
+        self.app.tokens = 24
         if mode == "app":
             page.goto(f"https://desktop.{ZONE}/")
             frame = page.frame_locator("iframe")
@@ -458,6 +514,109 @@ class IntegrationTest(unittest.TestCase):
             self.verify.return_value = True
         page.close()
         self.assertEqual(errors, [])
+
+    def review_miner_and_economics(self, page, requests, mode, folder):
+        def inspect(name):
+            for width in (1280, 538, 320):
+                page.set_viewport_size({"width": width, "height": 850})
+                self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                if folder:
+                    page.screenshot(path=str(Path(folder) / f"{mode}-{name}-{width}.png"), full_page=True)
+
+        nav = page.locator("nav")
+        nav.get_by_text("矿工证", exact=True).click()
+        page.get_by_text("26 张 · 活跃标准证", exact=True).wait_for()
+        self.assertEqual(page.locator(".rank-row > div:last-child").filter(has_text="9,876 bps").count(), 25)
+        inspect("passes")
+        data = self.upstream.data
+        page.get_by_text("下一页", exact=True).click()
+        page.locator(".rank-row b").get_by_text("26", exact=True).wait_for()
+        data[PASSES] = dict(CANDIDATES, total="0", items=[], next_cursor=None)
+        page.get_by_text("上一页", exact=True).click()
+        page.get_by_text("26 张 · 活跃标准证", exact=True).wait_for()
+        self.assertIn(BTC_HASH, page.url)
+        page.get_by_text("返回当前候选集", exact=True).click()
+        page.get_by_text("此快照没有活跃标准证。", exact=True).wait_for()
+        data[PASSES] = (404, {})
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("数据源没有提供候选列表", exact=False).wait_for()
+        page.locator("input").fill(PASS)
+        page.locator("input").press("Enter")
+        page.get_by_text("当前矿工证", exact=True).wait_for()
+        data[PASSES] = CANDIDATES
+        self.app.tokens = 24
+        nav.get_by_text("矿工证", exact=True).click()
+        page.locator("input").fill("967957")
+        page.locator("input").press("Enter")
+        page.get_by_text("返回当前候选集", exact=True).wait_for()
+        self.assertIn(BTC_HASH, page.url)
+        page.get_by_text("下一页", exact=True).click()
+        page.locator(".rank-row b").get_by_text("26", exact=True).wait_for()
+        self.assertIn("cursor=opaque%2B%2F%3D", requests[-1])
+        self.upstream.data[LAST] = dict(LAST_PAGE, external_state=dict(PROFILE["external_state"], snapshot_id="9"*64))
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("历史状态不匹配", exact=False).wait_for()
+        self.assertEqual(page.locator(".rank-row").count(), 0)
+        self.upstream.data[LAST] = LAST_PAGE
+        page.get_by_text("第一页", exact=True).click()
+        page.locator(".rank-row > a").first.click()
+        page.get_by_text("历史矿工证", exact=True).wait_for()
+        self.assertIn("height=967957&state=", requests[-1])
+        self.assertIn(BTC_HASH, page.locator("dd .neighbors a").get_attribute("href"))
+        page.get_by_text("9,876 bps", exact=True).wait_for()
+        page.get_by_text(ADDRESS, exact=True).wait_for()
+        inspect("pass")
+        self.app.tokens = 24
+        previous = sum("economics" in path for path in requests)
+        nav.get_by_text("经济", exact=True).click()
+        page.get_by_text("区块经济", exact=True).wait_for()
+        self.assertEqual(sum("economics" in path for path in requests), previous)
+        page.locator("input").fill("154516")
+        page.locator("input").press("Enter")
+        page.get_by_text("分账已核对", exact=True).wait_for()
+        self.assertIn("economics/" + HASH, page.url)
+        page.get_by_text("9,007,199,254.741993000000000001 USDB", exact=True).wait_for()
+        inspect("economics")
+        data = self.upstream.data
+        report = data[ECONOMICS]
+        data[ECONOMICS] = dict(report, economics=dict(REPORT, transactions=[dict(REPORT["transactions"][0], status=0)]))
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("失败 · 矿工与 Dividend", exact=True).wait_for()
+        data[ECONOMICS] = dict(report, economics=dict(REPORT, transactions=[dict(REPORT["transactions"][0], gas_used="12")]))
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("返回内容无法核对", exact=False).wait_for()
+        self.assertNotIn("逐笔分账", page.locator("body").inner_text())
+        minimal = {key: REPORT[key] for key in ("schema_version", "block_number", "block_hash",
+                                                "parent_hash", "selector", "status")}
+        minimal.update(versions=dict(btcAnchorPolicyVersion=1),
+                       amounts={k: v for k, v in REPORT["amounts"].items() if not k.startswith("issued_")})
+        data[ECONOMICS] = dict(report, economics=minimal)
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("当前数据源仅提供汇总", exact=False).wait_for()
+        self.assertNotIn("分账已核对", page.locator("body").inner_text())
+        data[ECONOMICS] = report
+        page.get_by_text("刷新", exact=True).click()
+        self.app.tokens = 24
+        page.locator(".fee-row a").click()
+        page.get_by_text("查看本块分账", exact=True).click()
+        page.get_by_text("历史矿工证", exact=True).click()
+        page.get_by_text("前序铭文", exact=True).wait_for()
+        self.app.tokens = 24
+        root = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/"
+        page.goto(root + "economics/0")
+        page.get_by_text("创世块不适用协议增发和交易分账。", exact=True).wait_for()
+        zero = dict(REPORT["amounts"], fees_atoms="0", miner_fees_atoms="0", dao_fees_atoms="0")
+        data["/api/v2/blocks/" + HASH] = dict(BLOCK, gas_used=0, transactions_count=0)
+        data[ECONOMICS] = dict(report, economics=dict(REPORT, amounts=zero, transactions=[]))
+        page.get_by_text("核验最新已索引区块", exact=False).click()
+        page.get_by_text("本块没有交易，无手续费分配。", exact=True).wait_for()
+        data["/api/v2/blocks/" + HASH] = BLOCK
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("返回内容无法核对", exact=False).wait_for()
+        data[ECONOMICS] = (409, {"error": {"code": "BLOCK_NOT_CANONICAL"}})
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("区块已不在规范链上", exact=False).wait_for()
+        data[ECONOMICS] = report
 
     def review_dual_chain(self, page, requests, mode, folder):
         origin = page.url.split("#")[0]

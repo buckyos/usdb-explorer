@@ -1,0 +1,23 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-block-economics-view",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 可按区块核对发行计数器、手续费及逐笔分账",
+  "details": [
+    "从经济入口、区块或交易详情按需查询单块报告，分别展示发行量、矿工和 Dividend 手续费以及实际 Gas 用量。",
+    "查询后固定区块哈希。旧报告仅显示可用汇总，分账核对失败或区块退出规范链时撤下对应结果。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

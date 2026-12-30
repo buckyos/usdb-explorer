@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { ArrowLeftRight, ArrowRight, Bitcoin, Box, ChevronDown, Copy, Link2, RefreshCw, Search } from "lucide-react"
+import { ArrowLeftRight, ArrowRight, Bitcoin, Box, ChevronDown, Link2, RefreshCw, Search } from "lucide-react"
 import { app, address, hash, height, identity, load, overview, passId, ReadError, bitcoinRef,
-  type Block, type Detail, type MinerPass, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
+  type Block, type Detail, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
+import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
+import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
 import logo from "../../frontend/overlay/public/assets/usdb/logo.png"
 import illustration from "./blocks.svg"
 import "./style.css"
 
-const routes = {"": "概览", blocks: "区块", transactions: "交易", bitcoin: "Bitcoin"}
 const messages: Record<string, string> = {
   LOGIN_REQUIRED: "BuckyOS 会话已失效，请从桌面重新登录后再试。",
   OWNER_REQUIRED: "请使用当前应用实例所有者的 BuckyOS 会话。",
@@ -19,7 +20,7 @@ const messages: Record<string, string> = {
   CHAIN_IDENTITY_UNAVAILABLE: "数据源暂时无法核验链身份。",
   CHAIN_CONFLICT: "同一高度的区块哈希不一致，已暂停展示。",
   RECHECK_HEAD: "浏览器索引高于当前链头，等待重新核对。",
-  RECHECK_ANCHOR: "页面已暂停。请重新查询以核对锚点与会话。",
+  RECHECK_ANCHOR: "页面已暂停。请重新查询以核对区块与会话。",
   RATE_LIMITED: "查询过于频繁，请稍后重试。",
   INVALID_RESPONSE: "返回内容无法核对，已停止展示。",
   UNSUPPORTED_VERSION: "此数据源需要其他版本的客户端。",
@@ -44,16 +45,6 @@ const messages: Record<string, string> = {
   SOURCE_UNAVAILABLE: "暂时无法连接数据源，请稍后重试。",
 }
 
-const format = (n: string) => BigInt(n).toLocaleString("en-US")
-const short = (id: string) => id.slice(0, 8) + "…" + id.slice(-6)
-const date = (iso: string) => new Date(iso).toISOString().replace("T", " ").slice(0, 19) + " UTC"
-const money = (atoms: string | null) => {
-  if (atoms === null) return "未知"
-  const padded = atoms.padStart(19, "0")
-  const fraction = padded.slice(-18).replace(/0+$/, "")
-  return format(padded.slice(0, -18)) + (fraction ? "." + fraction : "") + " USDB"
-}
-const prefix = "#/" + identity.bundle_id + "/"
 const current = () => !location.hash ? "" :
   location.hash.startsWith(prefix) ? location.hash.slice(prefix.length) : "invalid"
 
@@ -64,6 +55,7 @@ function useReader(route: string) {
   const [state, set] = useState<State>({route})
   const [attempt, reload] = useState(0)
   useEffect(() => {
+    const replay = /^(anchor|economics)\//.test(route)
     let cancel: AbortController | undefined
     let next: number, expiry: number, delay = 15000
     let disposed = false
@@ -98,12 +90,15 @@ function useReader(route: string) {
           }, Math.min(ms, 2147483647))
         }
         // After resolving a height, retries and shared links must use that exact block.
-        const target = route.startsWith("anchor/") || route.startsWith("btc/") ? current() : route
+        const target = replay || /^(btc|passes)\//.test(route) ? current() : route
         const page = await load(target, view, signal)
         if (signal.aborted) return
         const block = page.details?.[0]
-        if (target.startsWith("anchor/") && block?.kind === "block" && current() === target) {
-          history.replaceState(history.state, "", anchorLink(block.id))
+        if (replay && block?.kind === "block" && current() === target) {
+          history.replaceState(history.state, "", target.startsWith("anchor/") ? anchorLink(block.id) : economicLink(block.id))
+        }
+        if (current() === target && /^passes\/\d+$/.test(target) && page.candidates) {
+          history.replaceState(history.state, "", candidateLink(page.candidates))
         }
         if (page.bitcoin && !target.includes("?") && current() === target) {
           history.replaceState(history.state, "", btcLink(page.bitcoin.id))
@@ -120,11 +115,11 @@ function useReader(route: string) {
         delay = Math.min(120000, delay * 2)
       }
       // Historical replay is explicitly requested, never part of regular polling.
-      if (!route.startsWith("anchor/")) next = window.setTimeout(refresh, delay + Math.random() * 1000)
+      if (!replay) next = window.setTimeout(refresh, delay + Math.random() * 1000)
     }
     refresh()
     function visible() {
-      if (route.startsWith("anchor/")) {
+      if (replay) {
         if (document.hidden) {
           stop()
           window.clearTimeout(expiry)
@@ -150,22 +145,6 @@ function useReader(route: string) {
 const message = (code: string) => Object.hasOwn(messages, code) ? messages[code] : messages.SOURCE_UNAVAILABLE
 const count = (value: string | null) => value === null ? "未知" : format(value)
 const gas = (item: Block | Tx) => count(item.used) + " / " + count(item.limit)
-const blockLink = (id: string) => prefix + "block/" + id
-const anchorLink = (id: string) => prefix + "anchor/" + id
-const btcLink = (id: string) => prefix + "btc/" + id
-
-function CopyValue({value}: {value: string}) {
-  const [status, setStatus] = useState("")
-  return <span className="copy-value"><span>{value}</span>
-    <button aria-label={"复制 " + value} onClick={async () => {
-      try {
-        await navigator.clipboard.writeText(value)
-        setStatus("已复制")
-      } catch { setStatus("请手动复制") }
-    }} onBlur={() => setStatus("")}><Copy/><span role="status">{status}</span></button>
-  </span>
-}
-
 function SearchBox({bitcoin = false, indexed}: {bitcoin?: boolean, indexed: boolean}) {
   const [error, setError] = useState("")
   const [value, setValue] = useState("")
@@ -200,19 +179,6 @@ function SearchBox({bitcoin = false, indexed}: {bitcoin?: boolean, indexed: bool
     </div>
     {bitcoin ? <Bitcoin className="btc-mark" aria-hidden="true"/> : <img src={illustration} alt=""/>}
   </section>
-}
-
-function Party({id, full = false}: {id: string | null, full?: boolean}) {
-  return id ? <a href={prefix + "address/" + id}>{full ? id : short(id)}</a> : <>未知</>
-}
-
-function Panel({label, extra, children}: {label: ReactNode, extra?: ReactNode, children: ReactNode}) {
-  return <section className="panel"><div className="section"><h2>{label}</h2>
-    {typeof extra === "string" ? <span>{extra}</span> : extra}</div>{children}</section>
-}
-
-function Info({rows}: {rows: [string, ReactNode][]}) {
-  return <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
 }
 
 function BlockRow({block}: {block: Block}) {
@@ -262,30 +228,6 @@ function Metrics({view}: {view: Overview}) {
   </div>
 }
 
-const statuses: Record<string, string> = {active:"活跃", dormant:"休眠", consumed:"已消费", burned:"已销毁", invalid:"无效"}
-function PassPanel({pass, historical = false, indexed}: {pass: MinerPass, historical?: boolean, indexed: boolean}) {
-  return <Panel label={historical ? "出块时的矿工证" : "当前矿工证"} extra={statuses[pass.status]}>
-    <Info rows={[["铭文 ID", <CopyValue value={pass.id}/>], ["类型", pass.kind === "standard" ? "标准" : "协作"],
-      ["BTC 区块高度", format(pass.height)], ["BTC 区块哈希", <CopyValue value={pass.btcHash}/>],
-      ["铸造高度", format(pass.minted)], ["有效能量", format(pass.energy)],
-      ["BTC 持有人地址", pass.owner ? <CopyValue value={pass.owner}/> : "地址映射不可用"],
-      ["USDB 奖励地址", pass.reward ? <Party id={pass.reward} full/> : "未提供"]]}/>
-    {indexed && <div className="bridge">
-      <a href={btcLink(pass.btcHash)}>查看 BTC 区块引用 <ArrowRight/></a>
-      <a href={prefix + ["history",pass.id,pass.height,pass.state,pass.snapshot,pass.btcHash].join("/")}>矿工证历史事件 <ArrowRight/></a>
-    </div>}
-    {!historical && <References data={pass}/>}
-  </Panel>
-}
-
-function References({data}: {data: Pick<MinerPass, "snapshot" | "state" | "registry">}) {
-  return <details><summary>快照与状态标识</summary><Info rows={[
-    ["Snapshot ID", <CopyValue value={data.snapshot}/>],
-    ["System State ID", <CopyValue value={data.state}/>],
-    ["注册表 ID", <CopyValue value={data.registry}/>],
-  ]}/></details>
-}
-
 function Anchor({block, page, indexed}: {block: Block, page: Page, indexed: boolean}) {
   const a = page.anchor
   return <>
@@ -306,7 +248,7 @@ function Anchor({block, page, indexed}: {block: Block, page: Page, indexed: bool
     </Panel>
     {a?.profile && <PassPanel pass={a.profile} historical indexed={indexed}/>}
     {a?.issue && <p className="warning">历史矿工证不可用。{message(a.issue)}</p>}
-    {a && <Panel label="本块发行与手续费">
+    {a && <Panel label="本块发行与手续费" extra={<a href={economicLink(block.id)}>查看逐笔分账 <ArrowRight/></a>}>
       <Info rows={[["协议增发", money(a.emission)], ["实际手续费", money(a.fees)],
         ["矿工手续费", money(a.miner)], ["Dividend 手续费", money(a.dao)]]}/>
     </Panel>}
@@ -323,6 +265,7 @@ function Details({item, view}: {item: Detail, view: Overview}) {
           {view.indexed && n < BigInt(view.indexed) && <a href={blockLink(String(n+1n))}>下一高度 #{format(String(n+1n))} ›</a>}
           {item.height === view.indexed && "索引顶端"}
         </span>], ["矿工", <Party id={item.miner} full/>], ["Gas 消耗 / 上限", gas(item)],
+        ["经济报告", <a href={economicLink(item.id)}>查看区块经济 <ArrowRight/></a>],
         ["交易数", <a href={blockLink(item.id)}>{format(item.count)} 笔交易</a>]]}/>
     </Panel>
   }
@@ -330,6 +273,7 @@ function Details({item, view}: {item: Detail, view: Overview}) {
     <Info rows={[["地址", <CopyValue value={item.id}/>], ["索引余额", money(item.balance)]]}/>
   </Panel>
   return <Panel label="交易详情" extra={item.status}>
+    {item.block && <a href={economicLink(item.blockHash ?? item.block)}>查看本块分账 <ArrowRight/></a>}
     <Info rows={[["交易哈希", <CopyValue value={item.id}/>], ["打包时间", item.time ? date(item.time) : "待打包"],
       ["所属区块", item.block ? <a href={blockLink(item.blockHash ?? item.block)}>#{format(item.block)}</a> : "待打包"],
       ["发送地址", <Party id={item.from} full/>], ["接收地址", item.to ? <Party id={item.to} full/> : item.created ? "合约创建" : "无接收地址"],
@@ -380,14 +324,6 @@ function IndexCard({index, head}: {index: NonNullable<Overview["anchors"]>, head
     <div><small>USDB 关联索引 · {limit.through === head ? "已追上" : "回填中"}</small>
       <span>{format(limit.through)} / {format(head)}</span></div>
   </section>
-}
-
-function HistoryPager({route, path, next}: {route: string, path: string, next?: string}) {
-  return <div className="pager">
-    {route.includes("?") && <a href={path}>第一页</a>}
-    {route.includes("?") && history.state?.previous && <button onClick={() => history.back()}>上一页</button>}
-    {next && <a data-next href={path+"?cursor="+next}>下一页 <ArrowRight/></a>}
-  </div>
 }
 
 function BitcoinDetail({data, route, head}: {data: BitcoinPage, route: string, head: string}) {
@@ -466,8 +402,10 @@ function ChainPage({data, route}: {data: Data, route: string}) {
     {page.partial && <p className="warning">部分查询失败，仅展示已核对的匹配记录。</p>}
     {page.bitcoin && <BitcoinDetail data={page.bitcoin} route={route} head={view.head}/>}
     {page.events && <PassEvents data={page.events} route={route}/>}
-    {page.pass && <PassPanel pass={page.pass} indexed={indexed}/>}
-    {route.startsWith("anchor/") && item?.kind === "block" ? <Anchor block={item} page={page} indexed={indexed}/> :
+    {page.candidates && <PassCenter data={page.candidates} route={route} indexed={indexed}/>}
+    {page.pass && <PassPanel pass={page.pass} pinned={route.split("/").length > 2} indexed={indexed}/>}
+    {route.split("/")[0] === "economics" ? <Economics page={page} view={view} message={message}/> :
+      route.startsWith("anchor/") && item?.kind === "block" ? <Anchor block={item} page={page} indexed={indexed}/> :
       page.details?.map(d => <Details key={d.kind} item={d} view={view}/>)}
     {view.indexed === null && !route && <p className="empty">浏览器索引尚不可用，请稍后重试。</p>}
     {view.indexed && (page.blocks || page.txs || page.txError || page.blockError) && <Activity route={route} page={page} subject={item}/>}
@@ -480,19 +418,27 @@ function Explorer() {
   const restore = useRef<number | null>(null)
   const {state, retry} = useReader(route)
   useEffect(() => {
-    let nextPage = false
+    let nextPage: {previous: true, continuation?: Record<string, string | undefined>} | undefined
     const original = history.scrollRestoration
     history.scrollRestoration = "manual"
     function remember(event: MouseEvent) {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
       const link = event.target instanceof Element && event.target.closest("a")
       if (!link || !link.hash.startsWith(prefix)) return
-      history.replaceState({...history.state, y: window.scrollY}, "")
-      nextPage = link.hasAttribute("data-next")
+      // Keep the first page pinned when following a row or a continuation from the live ranking.
+      const back = current() === "passes" ? link.getAttribute("data-return") : null
+      history.replaceState({...history.state, y: window.scrollY}, "", back ?? location.href)
+      if (link.hasAttribute("data-next")) {
+        nextPage = {previous: true}
+        if (link instanceof HTMLAnchorElement && link.dataset.total) {
+          const {offset, total, energy, id} = link.dataset
+          nextPage.continuation = {offset, total, energy, id}
+        }
+      }
     }
     function change() {
-      if (nextPage) history.replaceState({previous: true}, "")
-      nextPage = false
+      if (nextPage) history.replaceState(nextPage, "")
+      nextPage = undefined
       restore.current = history.state?.y ?? 0
       navigate(current())
     }
@@ -511,15 +457,14 @@ function Explorer() {
     restore.current = null
   }, [state])
   const section = route.split(/[/?]/)[0]
-  const active = ["anchor", "pass", "btc", "history"].includes(section) ? "bitcoin" :
-    section === "block" ? "blocks" : section === "transaction" ? "transactions" : section
+  const active = ["anchor", "btc"].includes(section) ? "bitcoin" :
+    ["pass", "history"].includes(section) ? "passes" :
+    ["block", "address"].includes(section) ? "blocks" : section === "transaction" ? "transactions" : section
   const source = state.source ?? "等待连接"
   return <>
     <header><div className="wrap bar">
       <a className="brand" href={prefix}><img width={34} height={34} src={logo} alt=""/>USDB Explorer</a>
-      <nav aria-label="主导航">{Object.entries(routes).map(([key, label]) =>
-        <a key={key} href={prefix + key} aria-current={active === key ? "page" : undefined}>
-          {key === "bitcoin" && <Bitcoin/>}{label}</a>)}</nav>
+      <Navigation active={active} key={route}/>
       <button className="network" onClick={() => network.current?.showModal()} aria-haspopup="dialog">
         <b className={state.data ? "" : "paused"}/>USDB 测试网<ChevronDown/>
       </button>
@@ -529,11 +474,15 @@ function Explorer() {
         {route && <a href={prefix}>返回概览</a>}
         <button onClick={retry}><RefreshCw/>刷新</button></aside>
       <main tabIndex={-1}>{state.code ?
+        <>{route === "passes" && state.code === "NOT_FOUND" && <Lookup/>}
         <section role="alert" className="notice"><h1>暂时无法展示</h1>
-          <p>{message(state.code)}</p>
+          <p>{route === "passes" && state.code === "NOT_FOUND" ?
+            "数据源没有提供候选列表，仍可尝试按铭文 ID 查询。" : message(state.code)}</p>
           {route.includes("?") && <a href={prefix+route.split("?")[0]}>第一页</a>}
           {active === "bitcoin" && <a href={prefix+"bitcoin"}>返回 Bitcoin 查询</a>}
-          <button onClick={retry}>重新查询</button></section> :
+          {active === "passes" && route !== "passes" && <a href={prefix+"passes"}>返回矿工证中心</a>}
+          {active === "economics" && <a href={prefix+"economics"}>返回区块经济</a>}
+          <button onClick={retry}>重新查询</button></section></> :
         state.data ? <ChainPage data={state.data} route={route}/> : <p className="empty" role="status">正在核对网络与索引…</p>}
       </main>
       <footer><span>来源 · {source}</span><span>{state.data && date(state.data.view.updated)}</span></footer>

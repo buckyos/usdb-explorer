@@ -1,0 +1,24 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-miner-pass-center",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 网站与 App 可按 BTC 高度查看候选矿工证和历史能量",
+  "details": [
+    "主导航将区块和交易收进区块链菜单，新增矿工证中心和经济入口。原有区块、交易与 Bitcoin 链接可继续使用。",
+    "按有效能量浏览活跃标准证，按铭文 ID 查询当前或历史矿工证，查看协作贡献、主证和前序铭文。返回和翻页可保留原快照，状态冲突时撤下旧结果。",
+    "候选列表依赖数据源的矿工证索引。开发包使用示例身份完成本地验证，实际安装需按目标 Zone 组装。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

@@ -2,7 +2,7 @@
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-网站和 [BuckyOS 开发版](m2.md)共用十二项读取操作。区块、交易、块内交易、地址活动、Bitcoin 引用和矿工证事件均可分页。单块经济报告和历史矿工证通过[双链锚点页](dual-chain.md)按需读取。下表中标为 M3 的三项操作尚未开放。
+网站和 [BuckyOS 开发版](m2.md)共用十三项读取操作。区块、交易、块内交易、地址活动、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。下表中标为 M3.3 的两项操作尚未开放。
 
 ## 数据源与网络
 
@@ -34,13 +34,27 @@
 | `transaction` * | `hash` | `/api/v2/transactions/{hash}` | 金额、回执状态、费用 |
 | `address` * | `address` | `/api/v2/addresses/{address}` | 余额 |
 | `address-transactions` * | `address`、分页 | `/api/v2/addresses/{address}/transactions` | 地址活动 |
-| M3 `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
-| M3 `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 内部调用，独立于顶层交易 |
-| M3 `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
+| M3.3 `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
+| M3.3 `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 内部调用，独立于顶层交易 |
+| `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
 | `pass` | `id`，可选 `height,state` | `/api/usdb/v1/passes/{id}` | 经济属性、铭文关系 |
 | `economics` | `ref` | `/api/usdb/v1/blocks/{ref}/economics` | 绑定区块的经济报告 |
 
 参数按操作独立校验。`block` 的 `ref` 允许规范无符号十进制 uint64 区块高度或小写 `0x` 加 64 位十六进制哈希。`block-transactions` 和 `economics` 只允许区块哈希。`address` 为 `0x` 加 40 位十六进制。`id` 为小写 64 位十六进制、`i` 和规范十进制 uint32 序号。十进制除零本身不得有前导零。按参数编码，禁止拼接原始查询串或服务返回的 URL。查询当前矿工证仅传 `id`，历史查询必须同时指定 `height` 和 `state`，分别为 uint32 BTC 高度及不带 `0x` 的 64 位小写系统状态 ID。客户端还须把返回的快照 ID 与所选区块核对。
+
+### M3.1 与 M3.2 的页面绑定
+
+客户端路由统一使用 `#/usdb-testnet-v1/` 前缀。以下参数仅用于选择和核验公开数据。
+
+| 路由 | 绑定与核验 |
+| --- | --- |
+| `passes`、`passes/{height}` | 当前榜单可刷新。历史高度解析后固定为 `passes/{height}/{state}/{snapshot}/{btcHash}`。点击当前榜单的下一页或矿工证时，返回页也固定到原快照 |
+| `pass/{id}`、`pass/{id}/{height}/{state}/{snapshot}/{btcHash}` | 单独输入 ID 查当前证。历史候选集、前序铭文和协作主证链接沿用原快照。展示 `raw_energy`、`collab_contribution`、`effective_energy`、等级、难度因子和贡献能量的协作证数量。能量均按 uint128 处理。缺少扩展数据时不补零 |
+| `economics`、`economics/{height或hash}` | 入口只取概览，显式核验先按 Blockscout 区块详情定位哈希。历史查询和重试绑定哈希。页面退出前台后需手动重查 |
+
+报告由网关对照规范区块核验，客户端再核对区块标识、父哈希、交易数、可用的矿工地址与 Gas 总量。核对 `issued_before_atoms + emission_atoms = issued_after_atoms`、矿工获得的增发和手续费分配总量。发行累计值不能用作流通量。
+
+逐笔接受最多 2000 笔交易，每笔哈希唯一，状态为 0 或 1。核对 `gas_used × effective_gas_price_atoms = fee_atoms = miner_fee_atoms + dao_fee_atoms` 和两类分账的全块合计。`miner_only` 的 Dividend 费用为零，`miner_and_dividend` 要求 `feeSplitPolicyVersion=1` 且 Dividend 地址非零。报告缺少全部扩展字段时只展示旧汇总，部分缺失、核对冲突或不支持的版本不能展示为已核对。
 
 ### 双链查询与续页
 
@@ -74,9 +88,9 @@ BTC 首次定位使用 uint32 高度或无前缀的 64 位小写哈希，续页�
 3. **判定矿工证**。`indexer.status=ready`、`query_ready` 与 `consensus_ready` 都为真且有 `btc_height` 才可查询。`btc_stable_height` 可空，未知时不得用其他高度替代。`syncing` 或 `unavailable` 只关闭受影响功能。BTC 高度是 uint32，不能与 USDB 高度相减。
 4. **精确值**。USDB 高度、时间、能量、总数和 atoms 以规范十进制字符串进入领域层，检验范围后用整数运算，1 USDB = 10¹⁸ atoms。对 Blockscout 的 JSON 数字在解码之前做无损处理，拒绝已失去精度的数据。缺失、空值、空列表、零余额、合约创建时的空接收方分别呈现。交易执行状态与已打包、已确认分开。
 5. **搜索**。完整地址查地址，十进制高度查区块，铭文 ID 查矿工证。32 字节哈希在预算内同时查交易、区块，按响应标识核对，两个有效结果分别展示。只有两个明确的未找到才报告无匹配。任一超时、索引不足或未支持，说明仍有未覆盖结果。禁止将任意输入作为路径透传。
-6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户排行和内部调用的[路由样本](../../gateway/explorer_test.go)分别含余额、地址与交易位置等不同键。M3 规划的矿工证列表每页 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、注册表或状态改变时丢弃整组分页。
+6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户排行和内部调用的[路由样本](../../gateway/explorer_test.go)分别含余额、地址与交易位置等不同键。矿工证列表每页最多 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、BTC 哈希、注册表或状态改变时丢弃对应分页。客户端只对 `uip-0006:effective-energy-desc-pass-id-asc:v1` 的活跃标准证显示排名。检查页内唯一性、顺序和本地连续翻页的边界。游标限定可打印的非空 ASCII 字符，按参数编码后总查询长度不超过 5000 字节。
 7. **区块经济**。使用详情哈希读取，响应的 `economics.schema_version` 为 `usdb-block-economics:v1`，外层无 `updated_at`。核对 `block_hash/block_number`。`verified` 时才显示 `amounts.emission_atoms`、`fees_atoms`、`miner_fees_atoms` 和 `dao_fees_atoms`。矿工证链接携带 `selector.pass_id`、`btc_height` 与 `system_state_id`。`genesis_not_applicable` 显示不适用。`usdb_semantics` 标为 `not_qualified` 的奖励、供应和手续费分配不显示，不重算共识公式，也不由单块推导全网供应。
-8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。首页先取一次概览再并行读取两组列表，共三次客户端数据请求。单个请求超时为 15 秒，上轮完成后约 15 秒刷新。概览或详情暂不可达时按错误分类退避，最长约 120 秒。单个列表失败可保留其他数据并在下轮刷新时重试。停止后台轮询。锚点页依次取概览、区块、经济报告与历史证，最多四次请求，不轮询也不在恢复前台时自动重放。创世块跳过后两步。矿工证索引未就绪时跳过最后一步。
+8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。首页先取一次概览再并行读取两组列表，共三次客户端数据请求。单个请求超时为 15 秒，上轮完成后约 15 秒刷新。概览或详情暂不可达时按错误分类退避，最长约 120 秒。单个列表失败可保留其他数据并在下轮刷新时重试。停止后台轮询。锚点页与单块经济页依次取概览、区块、经济报告与历史证，最多四次请求，不轮询也不在恢复前台时自动重放。创世块跳过后两步。矿工证索引未就绪时跳过最后一步。
 
 ## 失败映射
 

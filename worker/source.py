@@ -105,7 +105,7 @@ def cursor(operation, params):
 
 def request_path(target):
     """Map a validated operation to an upstream path with a fixed parameter set."""
-    require(len(target) <= 768 and target.startswith(PREFIX), "NOT_FOUND", 404)
+    require(len(target) <= (5100 if target.startswith(PREFIX + "passes?") else 768) and target.startswith(PREFIX), "NOT_FOUND", 404)
     operation, sep, query = target[len(PREFIX):].partition("?")
     if operation == "overview" and not sep:
         return operation, "", "/api/usdb/v1/overview"
@@ -127,6 +127,15 @@ def request_path(target):
             decimal(params["height"], 32)
             require(DIGEST.fullmatch(params["state"]) and re.fullmatch(r"0|[1-9][0-9]{0,4}", params.get("cursor", "0")))
             return operation, value, "/api/usdb/v1/passes/" + value + "/history?" + urlencode(params)
+        if operation == "passes":
+            require(set(params) in (set(), {"height"}, {"height", "state"}, {"height", "state", "cursor"}))
+            if "height" in params:
+                decimal(params["height"], 32)
+            if "state" in params:
+                require(DIGEST.fullmatch(params["state"]))
+            if "cursor" in params:
+                require(valid_cursor(params["cursor"]) and len(query) <= 5000)
+            return operation, "", "/api/usdb/v1/passes" + ("?" + urlencode(params) if params else "")
         if operation == "pass":
             value = params.pop("id", "")
             require(valid_pass(value))
@@ -365,7 +374,7 @@ def historical_state(value, policy):
 
 
 def economics(data, block_hash, policy):
-    """Only expose the selected historical state and gateway-verified block totals."""
+    """Preserve the old totals projection when no transaction report is available."""
     report = data.get("economics")
     require(data.get("schema_version") == SCHEMA and type(report) is dict
             and report.get("schema_version") == "usdb-block-economics:v1")
@@ -392,17 +401,107 @@ def economics(data, block_hash, policy):
         a = result["amounts"]
         require(a["emission_atoms"] == a["miner_emission_atoms"] and
                 int(a["miner_fees_atoms"]) + int(a["dao_fees_atoms"]) == int(a["fees_atoms"]))
+        if ("transactions" in report or "issued_before_atoms" in amounts or "issued_after_atoms" in amounts
+                or "miner" in report or "dividend" in report or "feeSplitPolicyVersion" in versions):
+            project_fees(report, result)
     return {"schema_version": SCHEMA, "economics": result}
 
 
-def pass_detail(data, pass_id, path, policy):
+def project_fees(report, result):
+    amounts = result["amounts"]
+    for key in ("issued_before_atoms", "issued_after_atoms"):
+        amounts[key] = decimal(report["amounts"].get(key), 256)
+    require(int(amounts["issued_before_atoms"]) + int(amounts["emission_atoms"]) == int(amounts["issued_after_atoms"]))
+    for key in ("miner", "dividend"):
+        result[key] = identifier(report.get(key), ADDRESS)
+    version = uint32(report["versions"].get("feeSplitPolicyVersion"))
+    require(version <= 1, "UNSUPPORTED_VERSION")
+    result["versions"]["feeSplitPolicyVersion"] = version
+    rows = report.get("transactions")
+    require(type(rows) is list and len(rows) <= 2000)
+    result["transactions"] = []
+    seen = set()
+    for row in rows:
+        require(type(row) is dict)
+        tx = dict(hash=identifier(row.get("hash")), status=uint32(row.get("status")), fee_route=row.get("fee_route"))
+        require(tx["hash"] not in seen and tx["status"] <= 1)
+        seen.add(tx["hash"])
+        for key in ("gas_used", "effective_gas_price_atoms", "fee_atoms", "miner_fee_atoms", "dao_fee_atoms"):
+            tx[key] = decimal(row.get(key), 256)
+        require(int(tx["gas_used"]) * int(tx["effective_gas_price_atoms"]) == int(tx["fee_atoms"]) ==
+                int(tx["miner_fee_atoms"]) + int(tx["dao_fee_atoms"]))
+        require((tx["fee_route"] == "miner_only" and tx["dao_fee_atoms"] == "0") or
+                (tx["fee_route"] == "miner_and_dividend" and version == 1 and int(result["dividend"], 16) != 0))
+        result["transactions"].append(tx)
+    for prefix in ("", "miner_", "dao_"):
+        require(sum(int(row[prefix + "fee_atoms"]) for row in result["transactions"]) ==
+                int(amounts[prefix + "fees_atoms"]))
+
+
+def pass_state(data, path, policy):
+    require(data.get("schema_version") == SCHEMA)
     external = data.get("external_state")
     state = historical_state(external, policy)
     state["stable_block_hash"] = identifier(external.get("stable_block_hash"), DIGEST)
     expected = dict(parse_qsl(urlsplit(path).query))
-    if expected:
-        require(expected["height"] == str(state["btc_height"]) and expected["state"] == state["system_state_id"],
-                "STATE_CHANGED", 409)
+    if "height" in expected:
+        require(expected["height"] == str(state["btc_height"]), "STATE_CHANGED", 409)
+    if "state" in expected:
+        require(expected["state"] == state["system_state_id"], "STATE_CHANGED", 409)
+    return state
+
+
+def btc_address(value):
+    require(value is None or isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9]{1,128}", value))
+    return value
+
+
+def pass_profile(profile, candidate=False):
+    require(type(profile) is dict and valid_pass(profile.get("pass_id")))
+    kind, status = profile.get("pass_kind"), profile.get("state")
+    require(kind in ("standard", "collab") and status in ("active", "dormant", "consumed", "burned", "invalid"))
+    require(not candidate or (kind == "standard" and status == "active"))
+    reward = profile.get("usdb_main")
+    result = dict(pass_id=profile["pass_id"], pass_kind=kind, state=status,
+                  owner_btc_addr=btc_address(profile.get("owner_btc_addr")),
+                  usdb_main=None if reward is None else identifier(reward, ADDRESS),
+                  effective_energy=decimal(profile.get("effective_energy"), 128))
+    if candidate or any(k in profile for k in ("raw_energy", "collab_contribution", "level",
+                                                "difficulty_factor_bps", "collab_breakdown_count")):
+        count = profile.get("collab_breakdown_count")
+        require(type(count) is int and 0 <= count < 2**53)
+        require(uint32(profile.get("level")) < 256 and uint32(profile.get("difficulty_factor_bps")) <= 10000)
+        result.update(raw_energy=decimal(profile.get("raw_energy"), 128),
+                      collab_contribution=decimal(profile.get("collab_contribution"), 128),
+                      level=profile["level"], difficulty_factor_bps=profile["difficulty_factor_bps"],
+                      collab_breakdown_count=count)
+    return result
+
+
+def valid_cursor(value):
+    return isinstance(value, str) and 0 < len(value) <= 4096 and re.fullmatch(r"[!-~]+", value)
+
+
+def candidate_page(data, path, policy):
+    state = pass_state(data, path, policy)
+    require(data.get("selection_rule") == "uip-0006:effective-energy-desc-pass-id-asc:v1", "UNSUPPORTED_VERSION")
+    total, items = decimal(data.get("total")), data.get("items")
+    require(type(items) is list and len(items) <= min(25, int(total)) and "next_cursor" in data)
+    rows = [pass_profile(item, candidate=True) for item in items]
+    require(len({r["pass_id"] for r in rows}) == len(rows))
+    require(rows == sorted(rows, key=lambda r: (-int(r["effective_energy"]), r["pass_id"])))
+    token = data["next_cursor"]
+    params = dict(parse_qsl(urlsplit(path).query))
+    if token is not None:
+        require(rows and valid_cursor(token) and token != params.get("cursor") and len(rows) < int(total))
+    elif "cursor" not in params:
+        require(len(rows) == int(total))
+    return dict(schema_version=SCHEMA, external_state=state, updated_at=timestamp(data.get("updated_at")),
+                selection_rule=data["selection_rule"], total=total, items=rows, next_cursor=token)
+
+
+def pass_detail(data, pass_id, path, policy):
+    state = pass_state(data, path, policy)
     profile, inscription = data.get("pass"), data.get("inscription")
     require(data.get("schema_version") == SCHEMA and type(profile) is dict and type(inscription) is dict)
     require(profile.get("pass_id") == inscription.get("inscription_id") == pass_id and
@@ -410,17 +509,15 @@ def pass_detail(data, pass_id, path, policy):
             inscription.get("pass_kind") == profile.get("pass_kind") and
             uint32(inscription.get("resolved_height")) == state["btc_height"] and
             uint32(inscription.get("mint_block_height")) <= state["btc_height"])
-    owner, reward = profile.get("owner_btc_addr"), profile.get("usdb_main")
-    require(owner is None or isinstance(owner, str) and len(owner) <= 128)
-    require(reward is None or isinstance(reward, str) and ADDRESS.fullmatch(reward))
-    require(profile.get("pass_kind") in ("standard", "collab") and
-            profile.get("state") in ("active", "dormant", "consumed", "burned", "invalid"))
-    return {"schema_version": SCHEMA, "external_state": state,
-            "pass": dict(pass_id=pass_id, state=profile["state"], pass_kind=profile["pass_kind"],
-                         owner_btc_addr=owner, usdb_main=reward, effective_energy=decimal(profile.get("effective_energy"), 128)),
+    previous = inscription.get("prev")
+    leader = inscription.get("leader_pass_id")
+    require(leader is None or valid_pass(leader))
+    require(previous is None or (type(previous) is list and len(previous) <= 100 and all(map(valid_pass, previous))))
+    return {"schema_version": SCHEMA, "external_state": state, "pass": pass_profile(profile),
             "inscription": dict(inscription_id=pass_id, resolved_height=state["btc_height"],
                                 state=profile["state"], pass_kind=profile["pass_kind"],
-                                mint_block_height=inscription["mint_block_height"])}
+                                leader_pass_id=leader, leader_btc_addr=btc_address(inscription.get("leader_btc_addr")),
+                                prev=previous, mint_block_height=inscription["mint_block_height"])}
 
 
 class Source:
@@ -454,7 +551,7 @@ class Source:
                     return data
             index = self.index
             generation = self.generation
-            if operation not in ("economics", "pass", "history", "bitcoin"):
+            if operation not in ("economics", "pass", "passes", "history", "bitcoin"):
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
             self.lock.release()
@@ -465,6 +562,8 @@ class Source:
             result = event_page(data, value, path, self.network)
         elif operation == "economics":
             result = economics(data, value, self.policy)
+        elif operation == "passes":
+            result = candidate_page(data, path, self.policy)
         elif operation == "pass":
             result = pass_detail(data, value, path, self.policy)
         elif operation in LISTS:

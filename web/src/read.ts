@@ -239,25 +239,139 @@ function stateRef(row: RecordData) {
     state: text(row.system_state_id, digest), registry: catalog.btc_activation_registry_id}
 }
 
-async function minerPass(id: string, signal: AbortSignal, expected?: ReturnType<typeof stateRef>) {
-  const data = await read("pass", signal, id, "", expected)
+const btcAddress = (value: unknown) => value == null ? null : text(value, /^[a-zA-Z0-9]{1,128}$/)
+function inscriptionId(value: unknown) {
+  check(typeof value === "string" && passId(value))
+  return value
+}
+
+function profile(row: RecordData, candidate = false) {
+  const kind = text(row.pass_kind, /^(standard|collab)$/), status = text(row.state, /^(active|dormant|consumed|burned|invalid)$/)
+  check(!candidate || (kind === "standard" && status === "active"))
+  let stats
+  if (candidate || ["raw_energy", "collab_contribution", "level", "difficulty_factor_bps", "collab_breakdown_count"].some(k => k in row)) {
+    const level = row.level, bps = row.difficulty_factor_bps, count = row.collab_breakdown_count
+    check(typeof level === "number" && typeof bps === "number" && typeof count === "number" && bps <= 10000)
+    stats = {level: decimal(level, 8), bps: decimal(bps, 32), count: decimal(count, 53),
+      raw: decimal(row.raw_energy, 128), contribution: decimal(row.collab_contribution, 128)}
+  }
+  return {id: inscriptionId(row.pass_id), kind, status, stats, energy: decimal(row.effective_energy, 128),
+    owner: btcAddress(row.owner_btc_addr), reward: row.usdb_main == null ? null : text(row.usdb_main, address)}
+}
+
+type Snapshot = ReturnType<typeof stateRef> & {btcHash: string}
+export const snapshotPath = (ref: Snapshot) => [ref.height, ref.state, ref.snapshot, ref.btcHash].join("/")
+function pinned(parts: string[]): Snapshot {
+  const [n, state, snapshot, btcHash] = parts
+  check(parts.length === 4 && height(n) && bitcoinRef(n) && Number(n) >= identity.btc_index_origin_height &&
+    [state, snapshot, btcHash].every(id => digest.test(id)), "INVALID_QUERY")
+  return {height: n, state, snapshot, btcHash, registry: catalog.btc_activation_registry_id}
+}
+
+function passState(data: RecordData, expected?: ReturnType<typeof stateRef> & {btcHash?: string}) {
   check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
   const external = object(data.external_state), ref = stateRef(external)
-  const pass = object(data.pass), inscription = object(data.inscription)
-  check(pass.pass_id === id && inscription.inscription_id === id &&
-    inscription.state === pass.state && inscription.pass_kind === pass.pass_kind &&
-    decimal(inscription.resolved_height, 32) === ref.height, "STATE_CHANGED")
+  const btcHash = text(external.stable_block_hash, digest)
   check(!expected || (expected.snapshot === ref.snapshot && expected.state === ref.state &&
-    expected.height === ref.height), "STATE_CHANGED")
-  const minted = decimal(inscription.mint_block_height, 32)
-  check(BigInt(minted) <= BigInt(ref.height))
-  return {...ref, id, minted, btcHash: text(external.stable_block_hash, digest),
-    owner: pass.owner_btc_addr ? text(pass.owner_btc_addr, /^[a-zA-Z0-9]{1,128}$/) : null,
-    reward: pass.usdb_main == null ? null : text(pass.usdb_main, address),
-    energy: decimal(pass.effective_energy, 128), kind: text(pass.pass_kind, /^(standard|collab)$/),
-    status: text(pass.state, /^(active|dormant|consumed|burned|invalid)$/)}
+    expected.height === ref.height && (!expected.btcHash || expected.btcHash === btcHash)), "STATE_CHANGED")
+  return {...ref, btcHash}
 }
+
+async function minerPass(id: string, signal: AbortSignal, expected?: ReturnType<typeof stateRef> & {btcHash?: string}) {
+  const data = await read("pass", signal, id, "", expected)
+  const ref = passState(data, expected)
+  const pass = profile(object(data.pass)), inscription = object(data.inscription)
+  check(pass.id === id && inscription.inscription_id === id &&
+    inscription.state === pass.status && inscription.pass_kind === pass.kind &&
+    decimal(inscription.resolved_height, 32) === ref.height, "STATE_CHANGED")
+  const minted = decimal(inscription.mint_block_height, 32), previous = inscription.prev ?? []
+  check(BigInt(minted) <= BigInt(ref.height) && Array.isArray(previous) && previous.length <= 100)
+  return {...ref, ...pass, minted, previous: previous.map(inscriptionId),
+    leader: inscription.leader_pass_id == null ? null : inscriptionId(inscription.leader_pass_id),
+    leaderAddress: btcAddress(inscription.leader_btc_addr)}
+}
+
+const cursorText = /^[!-~]{1,4096}$/
+const encodeToken = (token: string) => "cursor=" + encodeURIComponent(token).replace(/[!'()*]/g,
+  c => "%" + c.charCodeAt(0).toString(16).toUpperCase())
+
+async function candidates(parts: string[], page: string, signal: AbortSignal) {
+  const expected = parts.length > 1 ? pinned(parts) : undefined
+  const n = parts[0]
+  check(!parts.length || (height(n) && bitcoinRef(n) && Number(n) >= identity.btc_index_origin_height), "INVALID_QUERY")
+  let query = n ? "?height=" + n : ""
+  if (expected) query += "&state=" + expected.state
+  if (page) {
+    const token = new URLSearchParams(page).get("cursor")
+    check(expected && token && cursorText.test(token) && page === encodeToken(token) &&
+      query.length + page.length <= 5000, "INVALID_QUERY")
+    query += "&" + page
+  }
+  const url = app ? "/client/v1/" + identity.bundle_id + "/passes" : "/api/usdb/v1/passes"
+  const data = await get(url + query, signal)
+  const ref = passState(data, expected)
+  check(!n || ref.height === n, "STATE_CHANGED")
+  check(data.selection_rule === "uip-0006:effective-energy-desc-pass-id-asc:v1", "UNSUPPORTED_VERSION")
+  const total = decimal(data.total)
+  check(Array.isArray(data.items) && data.items.length <= 25 && BigInt(data.items.length) <= BigInt(total))
+  const rows = data.items.map(row => profile(object(row), true))
+  // Continuation metadata is local to this navigation. A shared link carries no trusted global rank.
+  const previous = page && history.state?.continuation
+  if (previous) {
+    const first = rows[0]
+    check(first && previous.total === total && (BigInt(decimal(previous.energy, 128)) > BigInt(first.energy) ||
+      (previous.energy === first.energy && inscriptionId(previous.id) < first.id)), "STATE_CHANGED")
+    if (previous.offset !== undefined) {
+      const end = BigInt(decimal(previous.offset)) + BigInt(rows.length)
+      check(data.next_cursor === null ? end === BigInt(total) : end < BigInt(total), "STATE_CHANGED")
+    }
+  }
+  check(new Set(rows.map(row => row.id)).size === rows.length)
+  rows.forEach((row, i) => {
+    if (i) {
+      const prev = rows[i - 1]
+      check(BigInt(prev.energy) > BigInt(row.energy) || (prev.energy === row.energy && prev.id < row.id))
+    }
+  })
+  const next = data.next_cursor === null ? undefined : encodeToken(text(data.next_cursor, cursorText))
+  check(next ? rows.length > 0 && next !== page && BigInt(rows.length) < BigInt(total) &&
+    next.length + ("?height=" + ref.height + "&state=" + ref.state).length <= 5000 :
+    !!page || String(rows.length) === total)
+  return {...ref, rows, total, next, updated: timestamp(data.updated_at)}
+}
+export type Candidates = Awaited<ReturnType<typeof candidates>>
 export type MinerPass = Awaited<ReturnType<typeof minerPass>>
+
+function feeBreakdown(report: RecordData, b: Block, emission: string, miner: string, dao: string) {
+  const amounts = object(report.amounts)
+  if (!("transactions" in report || "issued_before_atoms" in amounts || "issued_after_atoms" in amounts ||
+    "miner" in report || "dividend" in report || "feeSplitPolicyVersion" in object(report.versions))) return null
+  const version = object(report.versions).feeSplitPolicyVersion
+  check(version === 0 || version === 1, "UNSUPPORTED_VERSION")
+  const recipient = text(report.miner, address), dividend = text(report.dividend, address)
+  check(!b.miner || b.miner.toLowerCase() === recipient.toLowerCase(), "CHAIN_CONFLICT")
+  const before = decimal(amounts.issued_before_atoms, 256), after = decimal(amounts.issued_after_atoms, 256)
+  check(BigInt(before) + BigInt(emission) === BigInt(after))
+  check(Array.isArray(report.transactions) && report.transactions.length <= 2000 &&
+    String(report.transactions.length) === b.count)
+  let gas = 0n, minerSum = 0n, daoSum = 0n
+  const rows = report.transactions.map(raw => {
+    const row = object(raw), id = text(row.hash, hash), route = row.fee_route
+    check(row.status === 0 || row.status === 1)
+    const used = decimal(row.gas_used, 256), price = decimal(row.effective_gas_price_atoms, 256)
+    const fee = decimal(row.fee_atoms, 256), share = decimal(row.miner_fee_atoms, 256), fund = decimal(row.dao_fee_atoms, 256)
+    check(BigInt(used) * BigInt(price) === BigInt(fee) && BigInt(share) + BigInt(fund) === BigInt(fee))
+    check((route === "miner_only" && fund === "0") ||
+      (route === "miner_and_dividend" && version === 1 && BigInt(dividend) !== 0n))
+    gas += BigInt(used)
+    minerSum += BigInt(share)
+    daoSum += BigInt(fund)
+    return {id, success: row.status === 1, used, price, fee, share, fund, split: route === "miner_and_dividend"}
+  })
+  check(new Set(rows.map(row => row.id)).size === rows.length &&
+    minerSum === BigInt(miner) && daoSum === BigInt(dao) && (b.used === null || gas === BigInt(b.used)))
+  return {version, recipient, dividend, before, after, rows, gas: String(gas)}
+}
 
 async function anchor(b: Block, signal: AbortSignal, view: Overview) {
   if (b.height === "0") return null
@@ -282,6 +396,7 @@ async function anchor(b: Block, signal: AbortSignal, view: Overview) {
   const emission = decimal(amounts.emission_atoms, 256), fees = decimal(amounts.fees_atoms, 256)
   const miner = decimal(amounts.miner_fees_atoms, 256), dao = decimal(amounts.dao_fees_atoms, 256)
   check(emission === decimal(amounts.miner_emission_atoms, 256) && BigInt(fees) === BigInt(miner) + BigInt(dao))
+  const breakdown = feeBreakdown(report, b, emission, miner, dao)
   let profile: MinerPass | undefined, issue: string | undefined
   try {
     check(view.state === "ready", "INDEXER_NOT_READY")
@@ -292,7 +407,7 @@ async function anchor(b: Block, signal: AbortSignal, view: Overview) {
     issue = codeOf(error)
     if (fatal(issue)) throw error
   }
-  return {...ref, id, age, emission, fees, miner, dao, profile, issue}
+  return {...ref, id, age, emission, fees, miner, dao, profile, issue, breakdown}
 }
 
 export function codeOf(error: unknown) {
@@ -307,7 +422,7 @@ function fatal(code: string) {
 export type Page = {
   bitcoin?: BitcoinPage, events?: Events,
   blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean, next?: string, issue?: string,
-  pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
+  candidates?: Candidates, pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
 }
 
 async function list(kind: Listing, view: Overview, signal: AbortSignal, page = "", subject?: Detail): Promise<Page> {
@@ -345,9 +460,14 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
   const [kind, id, ...extra] = path.split("/")
   if (kind === "btc" && id && !extra.length) return {bitcoin: await bitcoinPage(id, page, view, signal)}
   if (kind === "history" && id && extra.length === 4) return {events: await eventPage(id, extra, page, signal)}
-  if (kind === "pass" && id && !extra.length && !page) {
+  if (kind === "passes") {
     check(view.state === "ready", "INDEXER_NOT_READY")
-    return {pass: await minerPass(id, signal)}
+    return {candidates: await candidates(path.split("/").slice(1), page, signal)}
+  }
+  if (path === "economics" && !page) return {}
+  if (kind === "pass" && id && !page) {
+    check(view.state === "ready", "INDEXER_NOT_READY")
+    return {pass: await minerPass(id, signal, extra.length ? pinned(extra) : undefined)}
   }
   check(view.indexed != null, "INDEX_UNAVAILABLE")
   if (path === "blocks" || path === "transactions") return list(path, view, signal, page)
@@ -371,7 +491,7 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
     }
     return {details, partial}
   }
-  if (kind === "anchor") {
+  if (kind === "anchor" || kind === "economics") {
     const item = await detail("block", id, view, signal)
     check(item.kind === "block")
     try {

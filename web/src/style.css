@@ -207,3 +207,63 @@ details > .copy-value { display: block; padding: 10px; max-height: 160px; overfl
   .pair { gap: 6px }
   .switch button { padding-inline: 8px }
 }
+
+/* Shared navigation, snapshot ranking and block allocation views. */
+.nav-group { position: relative }
+.nav-group button { color: var(--muted); border-radius: 10px; font-weight: 500; padding: 10px 12px; gap: 4px }
+.nav-group button.selected, .nav-group button[aria-expanded="true"] { background: var(--tint); color: var(--accent) }
+.nav-group svg { color: currentColor; width: 16px; height: 16px }
+.nav-group button[aria-expanded="true"] svg { transform: rotate(180deg) }
+#chain-menu { position: absolute; z-index: 2; top: calc(100% + 5px); left: 0; padding: 6px; min-width: 144px;
+  border: 1px solid var(--edge); background: white; box-shadow: 0 10px 28px #263b6a1c; border-radius: 13px }
+#chain-menu a { display: flex; padding: 10px 14px }
+#chain-menu a:hover { background: var(--paper) }
+.lookup .watermark { position: absolute; width: 175px; height: 175px; right: 12%; top: 15%; z-index: -1;
+  stroke-width: 1.25; color: #6076d4; fill: #f0f5ff; transform: rotate(10deg); filter: drop-shadow(0 12px 12px #465eb119) }
+.lookup.finance { background: linear-gradient(112deg, #edf2ff, #def4f3); border-color: #cfe2ed }
+.finance .watermark { color: #258b88; fill: #f4ffff }
+.lookup a { margin-top: 13px; font-weight: 550 }
+.explain { font-size: 13px; margin: 0 0 16px }
+.rank-row, .fee-row { display: grid; align-items: center; gap: 16px; padding: 16px 0; border-top: 1px solid #ebeff7;
+  overflow-wrap: anywhere; grid-template-columns: .5fr 1.4fr 2fr 1.65fr .6fr 1.4fr }
+.rank-row b { font-weight: 550; color: var(--muted) }
+.rank-row > *, .fee-row > * { min-width: 0 }
+.rank-row small, .fee-row > div:not(:first-child) small { display: none }
+.energy { font-weight: 600 }
+.energy > div, .allocation { height: 5px; margin-top: 7px; background: var(--tint); overflow: hidden; border-radius: 5px }
+.energy i, .allocation i { display: block; height: 100%; background: #596ddd }
+.allocations strong { overflow-wrap: anywhere; font-size: 23px; margin: 0 0 18px }
+.allocations + .explain { margin: 12px 0 18px }
+.allocation { background: #20a199; height: 9px; margin: 0 0 12px }
+.allocation + dl dt::before { content: ""; display: inline-block; background: #596ddd; width: 8px; height: 8px;
+  border-radius: 50%; margin-right: 6px }
+.allocation + dl div + div dt::before { background: #20a199 }
+.allocation + dl > div { grid-template-columns: minmax(144px, 24%) 1fr }
+.hash-line { overflow-wrap: anywhere; color: var(--muted) }
+.fee-row { grid-template-columns: 1.1fr 1.35fr repeat(3, 1fr) }
+.labels { color: var(--muted); font-size: 13px; padding: 10px 0 }
+@media (max-width: 920px) {
+  .lookup .watermark { right: 7%; width: 135px; height: 135px }
+  .nav-group button { padding: 7px 10px }
+  .rank-row, .fee-row { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px }
+  .labels { display: none }
+  .rank-row small, .fee-row > div:not(:first-child) small { display: block; font-weight: 400 }
+  .fee-row > div:first-child { grid-column: 1/-1 }
+  .rank-row b::before { content: "# " }
+  .rank-row > a { justify-self: end }
+}
+@media (max-width: 690px) {
+  .lookup .watermark { width: 66px; height: 66px; top: 16px; right: 8% }
+  .nav-group button { padding: 6px; font-size: 13px }
+  .allocations strong { font-size: 20px }
+  .allocation + dl > div { grid-template-columns: 1fr }
+}
+@media (max-width: 420px) {
+  nav a, .nav-group button { padding-inline: 3px; font-size: 12px; gap: 2px }
+  nav a > .lucide-bitcoin { display: none }
+  .nav-group button svg { width: 13px }
+  .rank-row, .fee-row { font-size: 13px }
+  .lookup form { gap: 6px; padding-left: 10px }
+  .lookup input { font-size: 13px }
+  .lookup .watermark { width: 48px; height: 48px; top: 24px }
+}

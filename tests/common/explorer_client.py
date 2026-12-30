@@ -47,16 +47,36 @@ STATE = dict(btc_height=967957, snapshot_id="1" * 64, system_state_id="2" * 64, 
 BTC_HASH = "0" * 19 + "123456789" * 5
 REPORT = dict(schema_version="usdb-block-economics:v1", status="verified", block_number="154516",
               block_hash=HASH, parent_hash=PARENT, selector=dict(STATE, pass_id=PASS, btc_anchor_age_blocks=26),
-              versions=dict(btcAnchorPolicyVersion=1),
+              versions=dict(btcAnchorPolicyVersion=1, feeSplitPolicyVersion=1),
+              miner=ADDRESS, dividend="0x" + "d"*40,
+              transactions=[dict(hash=TX, status=1, gas_used="21000", effective_gas_price_atoms="1000000000",
+                                 fee_atoms="21000000000000", miner_fee_atoms="16800000000000",
+                                 dao_fee_atoms="4200000000000", fee_route="miner_and_dividend")],
               amounts=dict(emission_atoms="1000000000000001", miner_emission_atoms="1000000000000001",
+                           issued_before_atoms="9007199254740993000000000000", issued_after_atoms="9007199254741993000000000001",
                            fees_atoms="21000000000000", miner_fees_atoms="16800000000000", dao_fees_atoms="4200000000000"))
 ECONOMICS = "/api/usdb/v1/blocks/" + HASH + "/economics"
 HISTORY = "/api/usdb/v1/passes/" + PASS + "?height=967957&state=" + STATE["system_state_id"]
 PROFILE = {"schema_version": source.SCHEMA, "external_state": dict(STATE, stable_block_hash=BTC_HASH),
            "pass": dict(pass_id=PASS, state="active", pass_kind="standard", effective_energy="966412839129010209",
+                        level=3, difficulty_factor_bps=9876, collab_breakdown_count=2,
+                        raw_energy="966412839129010000", collab_contribution="209",
                         usdb_main=ADDRESS, owner_btc_addr="bc1qexample"),
            "inscription": dict(inscription_id=PASS, resolved_height=967957, mint_block_height=964120,
-                               state="active", pass_kind="standard")}
+                               state="active", pass_kind="standard", prev=["1"*64+"i0"])}
+PASSES = "/api/usdb/v1/passes"
+PINNED = PASSES + "?" + HISTORY.split("?")[1]
+TOKEN = "opaque+/=" + "s"*900
+CANDIDATE = {k: v for k, v in PROFILE["pass"].items() if k not in ("owner_btc_addr", "usdb_main")}
+CANDIDATES = dict(schema_version=source.SCHEMA, updated_at=TIME, total="26", next_cursor=TOKEN,
+                  selection_rule="uip-0006:effective-energy-desc-pass-id-asc:v1",
+                  external_state=PROFILE["external_state"], items=[CANDIDATE] + [
+                      dict(CANDIDATE, pass_id=f"{n:064x}i0", effective_energy=str(966412839129010209 - n*35000000000000000),
+                           raw_energy=str(966412839129010000 - n*35000000000000000))
+                      for n in range(1, 25)])
+LAST = PINNED + "&" + urlencode({"cursor": TOKEN})
+LAST_PAGE = dict(CANDIDATES, next_cursor=None,
+                 items=[dict(CANDIDATE, pass_id="a"*64+"i2", effective_energy="500", raw_energy="291")])
 BLOCK_CURSOR = dict(block_number=154516, items_count=1)
 TX_CURSOR = dict(block_number=154516, index=0, items_count=1)
 ADDRESS_CURSOR = dict(TX_CURSOR, hash=TX, inserted_at=TIME, value=TRANSFER["value"], fee=TRANSFER["fee"]["value"])
@@ -107,6 +127,7 @@ def records():
         "/api/v2/blocks/" + HASH: BLOCK,
         "/api/v2/addresses/" + ADDRESS: ACCOUNT,
         ECONOMICS: dict(schema_version=source.SCHEMA, economics=REPORT),
+        PASSES: CANDIDATES, PINNED: CANDIDATES, PASSES + "?height=967957": CANDIDATES, LAST: LAST_PAGE,
         HISTORY: PROFILE,
         "/api/usdb/v1/passes/" + PASS: PROFILE,
     }
