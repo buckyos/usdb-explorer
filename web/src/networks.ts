@@ -18,8 +18,9 @@ export const activeNetwork = networks[0]
 export const {identity, registry} = activeNetwork
 export class ReadError extends Error {}
 export type ReadScope = {readonly signal: AbortSignal, readonly sourceId: string}
-type Entry = {id: string, origin: string}
-export type Directory = {sources: Entry[], publicBase: string | null, classic: string | null, faucet: boolean}
+export type Entry = {id: string, origin: string, label?: string}
+type Settings = {revision: number, preferred: string | null, csrf: string, error?: string}
+export type Directory = {sources: Entry[], settings?: Settings, publicBase: string | null, classic: string | null, faucet: boolean}
 const validId = /^[a-z][a-z0-9-]{0,31}$/
 const sourceKey = ["usdb-explorer", app ? "app" : "site", location.pathname,
   identity.bundle_id, identity.chain_id, identity.genesis_hash].join(":")
@@ -27,8 +28,8 @@ const sourceKey = ["usdb-explorer", app ? "app" : "site", location.pathname,
 export function preference() {
   try {
     const stored = sessionStorage.getItem(sourceKey)
-    return stored === null ? "default" : validId.test(stored) ? stored : ""
-  } catch { return "default" }
+    return stored === null ? (app ? null : "default") : validId.test(stored) ? stored : ""
+  } catch { return app ? null : "default" }
 }
 export function rememberSource(id: string) {
   try {
@@ -52,7 +53,7 @@ function publicMount(value: unknown) {
 }
 
 function validate(sources: Entry[], base: unknown, classic: unknown, faucet: unknown): Directory {
-  if (sources.length < 1 || sources.length > 4 || sources[0].id !== "default" ||
+  if (sources.length < 1 || sources.length > (app ? 12 : 4) || sources[0].id !== "default" ||
       sources.some(s => !validId.test(s.id)) || new Set(sources.map(s => s.id)).size !== sources.length)
     throw new ReadError("INVALID_DIRECTORY")
   const publicBase = publicMount(base)
@@ -97,7 +98,7 @@ function selected(directory: Directory, id: string) {
 }
 
 // Session metadata is display-only. All reads go through the same-origin Worker.
-function validSource(value: unknown) {
+export function validSource(value: unknown) {
   if (typeof value !== "string" || value.length > 512) return false
   try {
     const url = new URL(value)
@@ -121,8 +122,18 @@ export function session(raw: unknown, id: string) {
   if (data?.network !== identity.bundle_id || !Number.isSafeInteger(data.expires_at))
     throw new ReadError("NETWORK_MISMATCH")
   if (!Array.isArray(data.sources) || data.sources.some(item =>
-      typeof item?.id !== "string" || !validSource(item.origin))) throw new ReadError("INVALID_DIRECTORY")
+      typeof item?.id !== "string" || !validSource(item.origin) ||
+      (item.label !== undefined && (!/^user-[a-f0-9]{24}$/.test(item.id) ||
+        typeof item.label !== "string" || !item.label.trim() || Array.from(item.label).length > 32))))
+    throw new ReadError("INVALID_DIRECTORY")
   const directory = validate(data.sources, data.public_base, data.classic, data.faucet)
+  const {source_revision: revision, source_csrf: csrf, preferred, source_error: error} = data
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 ||
+      typeof csrf !== "string" || !/^[a-f0-9]{64}$/.test(csrf) ||
+      (error != null && typeof error !== "string") ||
+      !(preferred === null && error || typeof preferred === "string" && validId.test(preferred)))
+    throw new ReadError("INVALID_DIRECTORY")
+  directory.settings = {revision, csrf, preferred, error: error ?? undefined}
   const source = selected(directory, id).origin
   if (data.source_id !== id || data.source !== source) throw new ReadError("SOURCE_UNKNOWN")
   return {directory, source, expires: Number(data.expires_at) * 1000}

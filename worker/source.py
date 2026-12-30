@@ -1,4 +1,4 @@
-"""Read-only projections of release-pinned Explorer origins."""
+"""Read-only projections of built-in and owner-registered Explorer origins."""
 
 import datetime
 import http.client
@@ -311,11 +311,11 @@ class PublicConnection(http.client.HTTPSConnection):
         raise Fault("SOURCE_UNAVAILABLE", 503)
 
 
-def fetch(host, port, path, scheme="https"):
+def fetch(host, port, path, scheme="https", timeout=13):
     """Build a new GET with no session information, redirects or environment proxy."""
     require(scheme in ("https", "http"), "SOURCE_DENIED", 503)
-    conn = (LocalConnection(host, port, timeout=13) if scheme == "http" else
-            PublicConnection(host, port, timeout=13, context=ssl.create_default_context()))
+    conn = (LocalConnection(host, port, timeout=timeout) if scheme == "http" else
+            PublicConnection(host, port, timeout=timeout, context=ssl.create_default_context()))
     try:
         conn.request("GET", path, headers={"Accept": "application/json", "Connection": "close"})
         with conn.getresponse() as response:
@@ -725,7 +725,8 @@ def pass_detail(data, pass_id, path, policy):
 class Source:
     """Keep only a short-lived identity check. Never cache user queries or balances."""
 
-    def __init__(self, policy):
+    def __init__(self, policy, *, deadline=None):
+        self.deadline = deadline
         self.host, self.port = origin(policy["origin"])
         self.scheme = urlsplit(policy["origin"]).scheme
         self.policy = policy
@@ -736,6 +737,15 @@ class Source:
         self.head = None
         self.generation = 0
 
+    def fetch(self, path):
+        timeout = 13
+        if self.deadline is not None:
+            remaining = self.deadline - time.monotonic()
+            require(remaining > 0, "SOURCE_UNAVAILABLE", 503)
+            # Leave room for an optional capability to fail without losing the basic result.
+            timeout = min(remaining, 2 if path == "/api/usdb/v1/trends" else 8)
+        return fetch(self.host, self.port, path, self.scheme, timeout)
+
     def read(self, target):
         operation, value, path = request_path(target)
         # Limit lock waits so an unreachable source cannot queue serialized
@@ -745,7 +755,7 @@ class Source:
             if operation == "overview" or time.monotonic() >= self.expiry:
                 self.expiry = 0
                 self.generation += 1
-                data = overview(fetch(self.host, self.port, "/api/usdb/v1/overview", self.scheme), self.network)
+                data = overview(self.fetch("/api/usdb/v1/overview"), self.network)
                 if data["explorer"]["status"] == "ready":
                     require(int(data["explorer"]["height"]) <= int(data["chain"]["height"]),
                             "RECHECK_HEAD", 503)
@@ -760,7 +770,7 @@ class Source:
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
             self.lock.release()
-        data = fetch(self.host, self.port, path, self.scheme)
+        data = self.fetch(path)
         if operation == "trends":
             result = trend_page(data, head, index, self.network)
         elif operation == "bitcoin":

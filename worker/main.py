@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from favorites import Favorites, MAX_BYTES, decode
+from source_manager import CUSTOM_ID, Manager
 from source import PREFIX, Fault, Source, directory, hostname, parse, require
 
 ROOT = Path(__file__).resolve().parent
@@ -102,28 +103,30 @@ class App(BaseHTTPRequestHandler):
         self.verified_token = token
         return user["exp"]
 
-    def collection_token(self, verify):
+    def private_token(self, verify, kind="FAVORITES"):
         app = self.server
-        bound = (app.favorites.scope + ":" + self.verified_token).encode()
+        bound = (kind + ":" + app.favorites.scope + ":" + self.verified_token).encode()
         token = hmac.digest(app.secret, bound, "sha256").hex()
         if verify:
             supplied = self.header("X-Explorer-CSRF")
-            require(supplied.isascii() and hmac.compare_digest(token, supplied), "FAVORITES_SESSION", 403)
+            require(supplied.isascii() and hmac.compare_digest(token, supplied), kind + "_SESSION", 403)
         return token
+
+    def private_body(self, limit):
+        require(self.header("Origin") == "https://" + self.server.host, "ORIGIN_DENIED", 403)
+        length = self.header("Content-Length")
+        require(self.header("Content-Type") == "application/json" and
+                re.fullmatch(r"[1-9][0-9]{0,5}", length) and int(length) <= limit, "INVALID_REQUEST", 400)
+        body = self.rfile.read(int(length))
+        require(len(body) == int(length), "INVALID_REQUEST", 400)
+        return body
 
     def favorites(self, expiry):
         app = self.server
-        token = self.collection_token(verify=self.command == "PUT")
+        token = self.private_token(verify=self.command == "PUT")
         replacement = None
         if self.command == "PUT":
-            require(self.header("Origin") == "https://" + app.host, "ORIGIN_DENIED", 403)
-            length = self.header("Content-Length")
-            require(self.header("Content-Type") == "application/json" and
-                    re.fullmatch(r"[1-9][0-9]{0,5}", length) and int(length) <= MAX_BYTES,
-                    "INVALID_REQUEST", 400)
-            body = self.rfile.read(int(length))
-            require(len(body) == int(length), "INVALID_REQUEST", 400)
-            replacement = decode(body)
+            replacement = decode(self.private_body(MAX_BYTES))
             expiry = self.session()
         data = app.favorites.access(expiry, replacement)
         if replacement is None:
@@ -131,11 +134,39 @@ class App(BaseHTTPRequestHandler):
         payload = dict(collection=data, expires_at=expiry, csrf=token, network=app.favorites.network)
         return "application/json", json.dumps(payload, ensure_ascii=False).encode()
 
+    def metadata(self, expiry, name, source, data):
+        app = self.server
+        return dict(expires_at=expiry, source=source.policy["origin"], source_id=name,
+                    network=source.network["bundle_id"], sources=app.directory + data["items"],
+                    public_base=app.public_base, classic=app.classic, faucet=app.faucet,
+                    source_revision=data["revision"], preferred=data["preferred"],
+                    source_error=data.get("error"), source_csrf=self.private_token(False, "SOURCES"))
+
+    def manage(self):
+        app = self.server
+        token = self.private_token(True, "SOURCES")
+        try:
+            body = parse(self.private_body(2048).decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise Fault("INVALID_REQUEST", 400) from None
+        expiry = self.session()
+        if self.command == "POST":
+            result = app.manager.test(body, token, expiry)
+            self.session()
+        else:
+            data = app.manager.update(body, token, expiry)
+            result = self.metadata(expiry, "default", app.sources["default"], data)
+        return "application/json", json.dumps(result).encode()
+
     def route(self):
         app = self.server
         private = self.path == PREFIX + "favorites"
-        require(self.command == "GET" or (private and self.command == "PUT"), "READ_ONLY", 405)
-        require((self.command == "PUT" or self.header("Content-Length") in ("", "0"))
+        methods = {PREFIX + "source-test": "POST", PREFIX + "source-settings": "PUT"}
+        management = methods.get(self.path)
+        allowed = self.command == management if management else (
+            self.command == "GET" or (private and self.command == "PUT"))
+        require(allowed, "READ_ONLY", 405)
+        require((self.command in ("POST", "PUT") or self.header("Content-Length") in ("", "0"))
                 and not self.headers.get_all("Transfer-Encoding")
                 and self.requestline.split()[1] == self.path, "INVALID_REQUEST", 400)
         if self.path in app.assets:
@@ -148,25 +179,34 @@ class App(BaseHTTPRequestHandler):
         expiry = self.session()
         if private:
             return self.favorites(expiry)
+        if management:
+            return self.manage()
         target, name = self.path, "default"
         if target.startswith(PREFIX + "sources/"):
             name, sep, operation = target[len(PREFIX + "sources/"):].partition("/")
-            require(sep and name != "default" and name in app.sources, "SOURCE_UNKNOWN", 404)
+            require(sep and name != "default", "SOURCE_UNKNOWN", 404)
             target = PREFIX + operation
-        source = app.sources[name]
-        session = {"expires_at": expiry, "source": source.policy["origin"], "source_id": name,
-                   "network": source.network["bundle_id"], "sources": app.directory, "public_base": app.public_base,
-                   "classic": app.classic, "faucet": app.faucet}
+        source = app.sources.get(name)
+        custom = source is None
+        if custom:
+            require(CUSTOM_ID.fullmatch(name), "SOURCE_UNKNOWN", 404)
+            source = app.manager.resolve(name, expiry)
         if self.path == "/client/v1/session":
             if self.header("X-Explorer-CSRF"):
-                self.collection_token(verify=True)
+                self.private_token(verify=True)
+            settings = app.manager.snapshot(expiry)
+            session = self.metadata(expiry, name, source, settings)
             return "application/json", json.dumps(session).encode()
         data = source.read(target)
-        # A slow remote read must not survive revocation of the App session.
-        self.session()
+        # A slow remote read must not survive revocation or removal of the selected source.
+        expiry = self.session()
+        if custom:
+            require(app.manager.resolve(name, expiry) is source, "SOURCE_UNKNOWN", 404)
         if target == PREFIX + "overview":
-            # The overview is already authenticated, so each page can avoid a separate round trip.
-            data["client_session"] = session
+            settings = app.manager.snapshot(expiry)
+            if custom:
+                require(any(row["id"] == name for row in settings["items"]), "SOURCE_UNKNOWN", 404)
+            data["client_session"] = self.metadata(expiry, name, source, settings)
         return "application/json", json.dumps(data, allow_nan=False).encode()
 
     def respond(self):
@@ -253,6 +293,7 @@ def create(address, policy, instance, verify, web, data_dir=None):
     server.classic = policy.get("classic", False)
     server.faucet = policy.get("faucet", False)
     server.public_base = policy.get("public_base")
+    server.manager = Manager(data_dir, policy, instance)
     server.favorites = Favorites(data_dir, policy, instance)
     server.secret = secrets.token_bytes(32)
     server.host = "usdbexplorer." + zone

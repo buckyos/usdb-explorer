@@ -539,3 +539,41 @@ aside { flex-wrap: wrap; padding-block: 6px }
   .portals { justify-content: flex-start; gap: 0 14px }
   .portals small[role] { text-align: start }
 }
+
+/* Owner-managed Explorer origins */
+.directory > .section:first-child { position: sticky; top: 0; background: white; z-index: 1 }
+.source-card { border: 1px solid var(--edge); border-radius: 12px; margin-bottom: 10px; overflow: hidden }
+.source-card .source-option { border: 0; border-radius: 0; margin: 0 }
+.source-card em { font-size: 11px; font-style: normal; margin-left: 8px; color: var(--accent) }
+.source-actions, .source-buttons { display: flex; gap: 16px; justify-content: flex-end; flex-wrap: wrap }
+.source-actions { padding: 0 14px; font-size: 13px; border-top: 1px solid var(--edge) }
+.source-actions:empty { display: none }
+.source-actions svg, .add-source svg { width: 15px; height: 15px }
+.source-actions button:last-child:has(svg), .danger, .source-problem { color: #a23345 }
+.directory button:disabled:not(.source-option) { color: var(--muted); background: var(--paper); cursor: default }
+.add-source { justify-content: center; width: 100%; border: 1px dashed #b3c0f9; border-radius: 10px;
+  min-height: 42px; font-weight: 550; margin-bottom: 10px }
+/* Keep current-source metadata out of the candidate's test results. */
+.directory:has(.source-editor) > :not(:first-child, .source-editor) { display: none }
+.directory:has(.source-editor) { padding-bottom: 0; scroll-padding: 62px 0 68px }
+.source-editor { padding-bottom: 0 }
+.source-editor > .section { min-height: 40px; margin-bottom: 8px }
+.source-editor h3 { margin: 0; font-size: 16px; font-weight: 600 }
+.source-editor label { display: block; margin-bottom: 10px; font-weight: 550 }
+.source-editor input { display: block; width: 100%; padding: 10px 12px; font-weight: 400;
+  margin-top: 5px; border: 1px solid #ced7e9; border-radius: 9px; background: white }
+.source-editor input:read-only { color: var(--muted); background: var(--paper) }
+.source-editor details, .source-result p { margin: 6px 0 }
+.source-result, .directory .source-notice { background: #edf9f4; padding: 12px; margin: 8px 0; border-radius: 10px }
+.source-result b, .source-notice { color: var(--good) }
+.source-result b { display: flex; align-items: center; gap: 6px }
+.source-result code { font-size: 12px }
+.source-problem { margin: 6px 0; font-size: 13px }
+.source-problem button { margin-left: 6px }
+.source-buttons { align-items: center; margin-top: 12px; position: sticky; bottom: 0;
+  background: white; padding: 12px 0; border-top: 1px solid var(--edge) }
+.source-notice { scroll-margin-top: 64px }
+.directory .source-result details { padding: 0; margin-block: 6px; border-top: none }
+.directory .source-result summary { padding: 2px 0 }
+.source-buttons .danger { font-weight: 600 }
+.source-buttons .primary:disabled { border: 1px solid var(--edge) }

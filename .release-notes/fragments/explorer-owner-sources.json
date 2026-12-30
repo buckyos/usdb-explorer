@@ -1,0 +1,28 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-owner-sources",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "security",
+    "testing",
+    "documentation"
+  ],
+  "summary": "BuckyOS Explorer 所有者可在应用内检测和管理自己的测试网数据源",
+  "details": [
+    "在网络与数据源面板添加、检测、保存、编辑、移除和切换同网 Explorer 来源。实例默认来源需单独确认，已有标签页保留原选择，来源故障时不会自动改发其他服务器。",
+    "Worker 使用受限只读请求核对链身份与基础索引。自定义来源限制协议和端口，只有明确的私网与回环 IP 可用 HTTP。来源配置按应用实例、所有者和网络私有保存，独立于收藏。",
+    "网站仍由部署者配置来源。自定义来源不会改变公开链接、钱包或水龙头目标。"
+  ],
+  "operator_actions": [
+    "需要自定义来源时，按原 Zone、所有者和实例身份升级 Explorer App 到 0.9.4，保留应用数据目录。使用自建节点时先启用完整 Explorer 支持并部署索引和网关。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

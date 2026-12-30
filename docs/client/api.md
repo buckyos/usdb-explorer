@@ -6,7 +6,7 @@
 
 ## 数据源与网络
 
-[发布目录](networks.md)按网络绑定来源 ID、经审核的来源 origin 与固定操作集。公共分享基址由部署者另行指定，不能从来源推导。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
+[发布目录](networks.md)按网络绑定来源 ID、经审核的来源 origin 与固定操作集。公共分享基址由部署者另行指定，不能从来源推导。链上查询只接受来源 ID。所有者通过独立的本地接口管理 App 自定义来源。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
 
 [测试网目录](../../explorer/networks/usdb-testnet-v1.json)与[固定上游契约](../../explorer/networks/usdb-testnet-v1.contract.json)是预期身份的依据。禁止从服务的第一次响应学习预期值。[overview.schema.json](overview.schema.json) 是测试网概览最小字段投影，用于样本验收，允许忽略其他字段。它不代替实际网络身份核验和跨字段检查。
 
@@ -24,9 +24,17 @@
 
 M3.4 的[个人收藏](m2.md#个人收藏)独立于下表。网站没有对应的服务端接口。App 只访问本地 Worker 的 `GET` 和 `PUT /client/v1/usdb-testnet-v1/favorites`，不经过远端网关。
 
-网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 包含 `network`、`expires_at`、`source_id`、`source`、`sources`（按顺序列出 `id` 和 `origin`）与 `public_base`（未配置为 `null`）。保留原 `GET /client/v1/session`，返回默认来源与同一份目录，无须连接远端。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线。已有[实机记录](m1-4.md)覆盖部分接口，M3.3 新增的四项待读取真实测试网样本。
+M5.3 的[数据源管理](networks.md#app-自主数据源)只在 App 中开放。以下路径在 `/client/v1/usdb-testnet-v1/` 下，要求有效所有者会话、准确的 HTTPS Origin、同源请求、JSON 请求体、不超过 2048 字节和专用 `X-Explorer-CSRF`。接口不接受来源前缀、查询参数、任意方法或上游报头。
 
-默认来源沿用原路径。备用来源在网站使用 `/sources/{id}` 前缀，App 使用 `GET /client/v1/usdb-testnet-v1/sources/{id}/{operation}`。Worker 对来源 ID 做精确匹配，未知 ID 返回 `404 SOURCE_UNKNOWN`。仅下列链查询及双链扩展允许选择来源。局部路径不透传，未授权的请求不能取得目录。`favorites` 与 `session` 仍只有各自原路径。
+| 操作 | 请求 | 结果 |
+| --- | --- | --- |
+| `POST source-test` | 仅 `origin` | Worker 用固定的 `overview`、`blocks`、可选 `trends` 检测。返回网络身份、高度、能力、耗时、测试时间及同会话同地址的短时 `ticket` 和到期时间 `until` |
+| `PUT source-settings` | `action=save`，`revision`、`id`、`label`、`origin`、`ticket`。新增时 `id=null` | 返回新目录。地址变化时替换 ID，重命名保留 ID |
+| `PUT source-settings` | `action=prefer` 或 `remove`，`revision` 与 `id` | 更改实例默认来源或移除自定义来源。版本不匹配返回 `409 SOURCES_CONFLICT`，默认来源受保护 |
+
+网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 包含 `network`、`expires_at`、`source_id`、`source`、`sources`（列出 `id`、`origin` 和自定义来源的 `label`）与 `public_base`（未配置为 `null`）。保留原 `GET /client/v1/session`，返回内置 `default` 与同一份目录，无须连接远端。元数据还包括 `preferred`、`source_revision`、`source_csrf` 和 `source_error`。私有存储异常时 `preferred` 为 `null`，提示手动选择。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线。已有[实机记录](m1-4.md)覆盖部分接口，M3.3 新增的四项待读取真实测试网样本。
+
+内置 `default` 沿用原路径。备用来源在网站使用 `/sources/{id}` 前缀，App 使用 `GET /client/v1/usdb-testnet-v1/sources/{id}/{operation}`。Worker 对来源 ID 做精确匹配，未知 ID 返回 `404 SOURCE_UNKNOWN`。仅下列链查询及双链扩展允许选择来源。局部路径不透传，未授权的请求不能取得目录。`favorites` 与 `session` 仍只有各自原路径。
 
 | operation | 参数 | 上游路径与约束 | 页面 |
 | --- | --- | --- | --- |
@@ -109,7 +117,7 @@ BTC 首次定位使用 uint32 高度或无前缀的 64 位小写哈希，续页�
 5. **搜索**。完整地址查地址，十进制高度查区块，铭文 ID 查矿工证。32 字节哈希在预算内同时查交易、区块，按响应标识核对，两个有效结果分别展示。只有两个明确的未找到才报告无匹配。任一超时、索引不足或未支持，说明仍有未覆盖结果。禁止将任意输入作为路径透传。
 6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户与调用列表均核对页末记录与续页键，冲突时撤下该页。矿工证列表每页最多 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、BTC 哈希、注册表或状态改变时丢弃对应分页。客户端只对 `uip-0006:effective-energy-desc-pass-id-asc:v1` 的活跃标准证显示排名。检查页内唯一性、顺序和本地连续翻页的边界。游标限定可打印的非空 ASCII 字符，按参数编码后总查询长度不超过 5000 字节。
 7. **区块经济**。使用详情哈希读取，响应的 `economics.schema_version` 为 `usdb-block-economics:v1`，外层无 `updated_at`。核对 `block_hash/block_number`。`verified` 时才显示 `amounts.emission_atoms`、`fees_atoms`、`miner_fees_atoms` 和 `dao_fees_atoms`。矿工证链接携带 `selector.pass_id`、`btc_height` 与 `system_state_id`。`genesis_not_applicable` 显示不适用。`usdb_semantics` 标为 `not_qualified` 的奖励、供应和手续费分配不显示，不重算共识公式，也不由单块推导全网供应。
-8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。首页先取一次概览再并行读取两组列表，通常共三次客户端数据请求。首页及区块列表第一页出现列表首项高于概览索引且与链头高度不同时，可再取概览，与前述倒挂检查共享每轮一次的补查额度。匹配链头高度和哈希时可更新已显示的索引，暂缺对应检查点时保留已核实高度并显示「采样更新中」。不重复读取列表和历史数据。单个请求超时为 15 秒，上轮完成后约 15 秒刷新。概览或详情暂不可达时按错误分类退避，最长约 120 秒。单个列表失败可保留其他数据并在下轮刷新时重试。停止后台轮询。锚点页与单块经济页依次取概览、区块、经济报告与历史证，最多四次请求，不轮询也不在恢复前台时自动重放。创世块跳过后两步。矿工证索引未就绪时跳过最后一步。
+8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。没有标签页偏好时，App 先从本机取一次 `session` 确定来源。首页先取一次概览再并行读取两组列表，通常共三次链数据请求。首页及区块列表第一页出现列表首项高于概览索引且与链头高度不同时，可再取概览，与前述倒挂检查共享每轮一次的补查额度。匹配链头高度和哈希时可更新已显示的索引，暂缺对应检查点时保留已核实高度并显示「采样更新中」。不重复读取列表和历史数据。单个请求超时为 15 秒，上轮完成后约 15 秒刷新。概览或详情暂不可达时按错误分类退避，最长约 120 秒。单个列表失败可保留其他数据并在下轮刷新时重试。停止后台轮询。锚点页与单块经济页依次取概览、区块、经济报告与历史证，最多四次请求，不轮询也不在恢复前台时自动重放。创世块跳过后两步。矿工证索引未就绪时跳过最后一步。
 
 ## 失败映射
 

@@ -24,6 +24,7 @@ from common.explorer_client import (
 )
 import favorites
 import main as worker
+import source_manager
 
 PREFIX = source.PREFIX
 PUBLIC = "https://public.example.test/preview/"
@@ -87,6 +88,19 @@ class PolicyTest(unittest.TestCase):
         for key in ("zone_id", "zone"):
             with self.assertRaisesRegex(source.Fault, "INSTANCE_MISMATCH"):
                 worker.runtime(env, {**POLICY, key: "other"})
+
+    def test_managed_source_ports(self):
+        # Exercise the production policy without the loopback server's ephemeral test port.
+        for base, ports in (("http://192.168.20.11", (80, 8080, 28080, 38080)),
+                            ("https://explorer.example.test", (443, 8443, 28443, 38443))):
+            self.assertEqual(source_manager.endpoint(base, ZONE)[1], ports[0])
+            for port in ports:
+                with self.subTest(base=base, port=port):
+                    self.assertEqual(source_manager.endpoint(f"{base}:{port}", ZONE)[1], port)
+        for value in ("http://192.168.20.11:28041", "http://127.0.0.1:28443",
+                      "https://explorer.example.test:28080", "https://[::1]:8545"):
+            with self.subTest(origin=value), self.assertRaisesRegex(source.Fault, "SOURCE_PORT"):
+                source_manager.endpoint(value, ZONE)
 
     def test_approved_origin(self):
         self.assertEqual(source.origin("https://explorer.example.test:28443"), ("explorer.example.test", 28443))
@@ -412,7 +426,13 @@ class IntegrationTest(unittest.TestCase):
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         multiple = self._testMethodName in ("test_directory", "test_network_and_links")
         http = self._testMethodName in ("test_http_transport", "test_network_and_links")
-        self.upstream, self.origin = stack.enter_context(local_tls(tmp, mirror=multiple, http=http))
+        managed = self._testMethodName.startswith("test_owner_source")
+        self.upstream, self.origin = stack.enter_context(local_tls(tmp, mirror=multiple or managed, http=http or managed))
+        if managed:
+            self.custom, self.endpoint = self.upstream, self.origin
+            self.upstream = self.custom.mirror
+            self.origin = POLICY["origin"] + ":" + str(self.upstream.server_port)
+            stack.enter_context(patch.dict(source_manager.PORTS, http=(self.custom.server_port, 28080)))
         policy = dict(POLICY, origin=self.origin)
         if multiple:
             self.mirror = self.upstream.mirror
@@ -478,6 +498,176 @@ class IntegrationTest(unittest.TestCase):
         self.app.favorites.root = None
         self.assertEqual(self.call("favorites")[1]["error"]["code"], "FAVORITES_UNAVAILABLE")
         self.assertEqual(self.call("overview")[0], 200)
+
+    def source_headers(self):
+        settings = self.call("/client/v1/session")[1]
+        return {"Content-Type": "application/json", "Origin": "https://" + HOST,
+                "X-Explorer-CSRF": settings["source_csrf"]}
+
+    def change_sources(self, headers, body, status=200, *, test=False):
+        code, result = self.call("source-test" if test else "source-settings", "POST" if test else "PUT",
+                                 headers, json.dumps(body))
+        self.assertEqual(code, status, result)
+        return result
+
+    def test_owner_source_auth(self):
+        headers = self.source_headers()
+        other = self.call("favorites")[1]["csrf"]
+        for changes in ({"X-Explorer-CSRF": ""}, {"X-Explorer-CSRF": other}, {"Origin": ""},
+                        {"Cookie": worker.SESSION + cookie(sub="bob")}, {"Cookie": worker.SESSION + cookie(jti="new")},
+                        {"Sec-Fetch-Site": "cross-site"}, {"Origin": "https://evil.test"}):
+            for test in (True, False):
+                self.change_sources({**headers, **changes}, {"origin": self.endpoint}, 403, test=test)
+        self.app.tokens = 24
+        for path, method in (("source-test", "GET"), ("source-settings", "POST"), ("source-test?extra", "POST"),
+                             ("sources/west/source-test", "POST"), ("source-test", "PUT")):
+            self.assertEqual(self.call(path, method, headers)[0], 405)
+        invalid = [dict(url=self.endpoint), dict(origin=self.endpoint, path="/rpc"),
+                   dict(origin="http://example.org"), dict(origin="https://" + HOST),
+                   dict(origin="http://169.254.169.254:28080"), dict(origin="http://192.168.1.1:22"),
+                   dict(origin="https://admin:password@site.example.test"), dict(origin=self.endpoint + "/rpc")]
+        for body in invalid:
+            self.change_sources(headers, body, 400, test=True)
+        self.assertFalse(self.custom.seen or self.upstream.seen)
+        self.verify.side_effect = [True, True, False]
+        self.change_sources(headers, {"origin": self.endpoint}, 401, test=True)
+        self.verify.side_effect = None
+        self.assertEqual(self.call("/client/v1/session")[1]["source_revision"], 0)
+
+    def test_owner_source_checks(self):
+        headers = self.source_headers()
+        def probe(status):
+            return self.change_sources(headers, {"origin": self.endpoint}, status, test=True)
+
+        for field, wrong in [("chain_id", "1"), ("genesis_hash", TX), ("btc_network", "testnet")]:
+            self.custom.data[OVERVIEW] = dict(HEAD, network=dict(NETWORK, **{field: wrong}))
+            self.assertEqual(probe(409)["error"]["code"], "NETWORK_MISMATCH")
+        self.assertEqual([p for p, _ in self.custom.seen], [OVERVIEW]*3)
+        self.custom.data[OVERVIEW] = "redirect"
+        self.assertEqual(probe(503)["error"]["code"], "SOURCE_UNAVAILABLE")
+        self.custom.data[OVERVIEW] = HEAD
+        blocks = "/api/v2/blocks?type=block"
+        self.custom.data[blocks] = dict(items=[dict(BLOCK, hash=TX)])
+        self.assertEqual(probe(409)["error"]["code"], "CHAIN_CONFLICT")
+        self.custom.data[blocks] = dict(items=[])
+        self.assertEqual(probe(503)["error"]["code"], "INDEX_UNAVAILABLE")
+        seen = len(self.custom.seen)
+        self.assertEqual(probe(429)["error"]["code"], "RATE_LIMITED")
+        self.assertEqual(len(self.custom.seen), seen)
+        self.assertFalse(self.upstream.seen)
+
+    def test_owner_source_lifecycle(self):
+        headers = self.source_headers()
+        test = {"origin": self.endpoint}
+        self.custom.data[OVERVIEW] = dict(HEAD, anchors=ANCHORS)
+        self.custom.data.pop(TRENDS)
+        checked = self.change_sources(headers, test, test=True)
+        self.assertEqual(checked["network"], NETWORK)
+        self.assertEqual((checked["anchors"], checked["bitcoin"], checked["trends"]), ("ready", True, "unavailable"))
+        self.assertEqual([p for p, _ in self.custom.seen], [OVERVIEW, "/api/v2/blocks?type=block", TRENDS])
+        for _, forwarded in self.custom.seen:
+            self.assertFalse({"cookie", "origin", "authorization", "referer", "x-explorer-csrf"} &
+                             {k.lower() for k in forwarded})
+        save = dict(action="save", revision=0, id=None, label="My node", origin=self.endpoint, ticket=checked["ticket"])
+        self.change_sources(headers, dict(save, origin="http://10.0.0.1:28080"), 409)
+        self.change_sources(headers, dict(save, ticket=""), 409)
+        self.change_sources(headers, dict(save, label="bad\nlabel"), 400)
+        self.change_sources(headers, dict(save, id="default"), 404)
+        self.change_sources(headers, dict(save, action="remove"), 400)
+        settings = self.change_sources(headers, save)
+        self.assertEqual((settings["source_revision"], settings["preferred"]), (1, "default"))
+        custom = settings["sources"][-1]
+        key = custom["id"]
+        self.assertEqual(custom["label"], "My node")
+        self.assertNotIn("ticket", json.dumps(settings))
+        self.assertEqual(self.change_sources(headers, save, 409)["error"]["code"], "SOURCES_CONFLICT")
+        self.assertEqual(self.change_sources(headers, dict(save, revision=1), 409)["error"]["code"], "SOURCE_DUPLICATE")
+        path = "sources/" + key + "/"
+        self.assertEqual(self.call(path + "overview")[1]["client_session"]["source"], self.endpoint)
+        self.assertEqual(self.call(path + "blocks")[1]["items"][0]["hash"], HASH)
+        self.assertEqual(self.call(path + "source-settings")[0], 400)
+        self.assertFalse(self.upstream.seen)
+        prefer = dict(action="prefer", id=key, revision=1)
+        self.assertEqual(self.change_sources(headers, prefer)["preferred"], key)
+        remove = dict(action="remove", id=key, revision=2)
+        self.assertEqual(self.change_sources(headers, remove, 409)["error"]["code"], "SOURCE_PREFERRED")
+        self.change_sources(headers, dict(prefer, revision=2, id="default"))
+        self.app.tokens = 24
+        self.custom.data[OVERVIEW] = dict(HEAD, network=dict(NETWORK, genesis_hash=TX))
+        self.assertEqual(self.call(path + "overview")[1]["error"]["code"], "NETWORK_MISMATCH")
+        self.assertFalse(self.upstream.seen)
+        self.custom.data[OVERVIEW] = HEAD
+        again = self.change_sources(headers, test, test=True)
+        self.change_sources(headers, dict(save, id=key, revision=3, label="Renamed", ticket=again["ticket"]))
+        self.assertEqual(self.change_sources(headers, dict(save, id=key, revision=4), 409)["error"]["code"],
+                         "SOURCE_TEST_REQUIRED")
+        old = self.app.manager.resolve(key, time.time()+10)
+        def remove_inflight(target):
+            self.change_sources(headers, dict(remove, revision=4))
+            return HEAD.copy()
+        with patch.object(old, "read", side_effect=remove_inflight):
+            self.assertEqual(self.call(path + "overview")[1]["error"]["code"], "SOURCE_UNKNOWN")
+        self.assertEqual(self.call(path + "overview")[0], 404)
+        self.assertFalse(self.upstream.seen)
+        self.assertEqual(self.call("overview")[0], 200)
+
+    def test_owner_source_store(self):
+        headers = self.source_headers()
+        checked = self.change_sources(headers, {"origin": self.endpoint}, test=True)
+        save = dict(action="save", id=None, revision=0, label="Local", origin=self.endpoint, ticket=checked["ticket"])
+        result = self.change_sources(headers, save)
+        key = result["sources"][-1]["id"]
+        self.change_sources(headers, dict(action="prefer", id=key, revision=1))
+        store = self.app.manager.store
+        def reopen(instance=INSTANCE, **changes):
+            manager = source_manager.Manager(store.root.parent, {**self.app.manager.policy, **changes}, instance)
+            return manager.snapshot(time.time()+10)
+        self.assertEqual(reopen()["preferred"], key)
+        for other in (reopen("another-instance"), reopen(owner="other"), reopen(zone_id="did:bns:other"),
+                      reopen(network=dict(NETWORK, genesis_hash=TX))):
+            self.assertEqual(other, source_manager.empty())
+        path, = store.root.glob("*.json")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(checked["ticket"], path.read_text())
+        self.assertNotIn(headers["X-Explorer-CSRF"], path.read_text())
+        for bad in (dict(reopen(), version=2), {"version":1}, {"revision":False}):
+            raw = json.dumps(bad)
+            path.write_text(raw)
+            self.assertEqual(reopen()["error"], "SOURCES_INVALID_STORE")
+            self.assertIsNone(self.call("/client/v1/session")[1]["preferred"])
+            self.assertEqual(self.call("overview")[0], 200)
+            self.change_sources(headers, dict(action="prefer", id="default", revision=0), 503)
+            self.assertEqual(path.read_text(), raw)
+
+    def test_owner_source_replace(self):
+        headers = self.source_headers()
+        def tested(url):
+            return self.change_sources(headers, {"origin": url}, test=True)["ticket"]
+
+        first = dict(action="save", id=None, revision=0, label="Node", origin=self.endpoint, ticket=tested(self.endpoint))
+        settings = self.change_sources(headers, first)
+        old = settings["sources"][-1]["id"]
+        new = "https://explorer.example.test:28443"
+        # Pin the second candidate to a real TLS fixture, retaining certificate and Host checks.
+        connect = source.PublicConnection.connect
+        def fixture(conn):
+            self.assertEqual((conn.host, conn.port), ("explorer.example.test", 28443))
+            conn.port = self.upstream.server_port
+            connect(conn)
+
+        with patch.object(source.PublicConnection, "connect", fixture):
+            changed = dict(first, id=old, origin=new, revision=1, ticket=tested(new))
+            other = dict(headers, Cookie=worker.SESSION + cookie(jti="different"))
+            other["X-Explorer-CSRF"] = self.call("/client/v1/session", headers={"Cookie": other["Cookie"]})[1]["source_csrf"]
+            self.assertEqual(self.change_sources(other, changed, 409)["error"]["code"], "SOURCE_TEST_REQUIRED")
+            with patch.object(source_manager.time, "time", return_value=time.time() + 121):
+                self.assertEqual(self.change_sources(headers, changed, 409)["error"]["code"], "SOURCE_TEST_REQUIRED")
+            settings = self.change_sources(headers, dict(changed, ticket=tested(new)))
+            updated = settings["sources"][-1]
+            self.assertNotEqual(updated["id"], old)
+            self.assertEqual(updated["origin"], new)
+            self.assertEqual(self.call("sources/" + old + "/overview")[0], 404)
+            self.assertEqual(self.call("sources/" + updated["id"] + "/overview")[0], 200)
 
     def test_directory(self):
         self.assertEqual(self.call("/client/v1/session", headers={"Cookie": ""})[0], 401)
@@ -692,7 +882,7 @@ class IntegrationTest(unittest.TestCase):
             script = next((root / "web/assets").glob("*.js")).read_text()
             for method in ("window.ethereum", "wallet_addEthereumChain", "eth_getBlockByNumber", "/network.json"):
                 self.assertNotIn(method, script)
-            for name in ("main.py", "source.py", "favorites.py"):
+            for name in ("main.py", "source.py", "favorites.py", "private_store.py", "source_manager.py"):
                 self.assertEqual((root / name).read_bytes(), (ROOT / "worker" / name).read_bytes())
             owner = policy["owner"]
             zone = json.dumps(dict(hostname=policy["zone"], id=policy["zone_id"]))
@@ -713,12 +903,20 @@ import main, time
 def run(server):
     expiry = time.time() + 60
     data = server.favorites.access(expiry)
+    settings = server.manager.snapshot(expiry)
+    assert settings["revision"] == data["revision"]
     print(data["revision"])
     if data["revision"] == 0:
         data["items"].append(dict(kind="address", id="0x"+"b"*40, label="Test", note=""))
         server.favorites.access(expiry, data)
+        key = "user-" + "c"*24
+        settings["items"].append(dict(id=key, label="Private", origin="http://127.0.0.1:28080"))
+        settings["preferred"] = key
+        server.manager.store.access(expiry, settings)
     else:
         assert data["items"][0]["label"] == "Test"
+        assert settings["items"][0]["label"] == "Private"
+        assert server.manager.resolve(settings["preferred"], expiry).port == 28080
 main.Server.serve_forever = run
 main.main()
 """
@@ -740,6 +938,10 @@ main.main()
     @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
     def test_navigation_and_index_status(self):
         self.browsers("navigation")
+
+    @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
+    def test_owner_sources_browser(self):
+        self.browsers("manage")
 
     def browsers(self, scenario="browsing"):
         from playwright.sync_api import sync_playwright
@@ -778,7 +980,10 @@ main.main()
                     "hash": HASH if wallet["wrong"] else NETWORK["genesis_hash"]}
                 return route.fulfill(json=dict(jsonrpc="2.0", result=result, id=payload["id"]))
             if request.method != "GET":
-                self.assertEqual((mode, request.method, request.url), ("app", "PUT", base + PREFIX + "favorites"))
+                self.assertEqual(mode, "app")
+                self.assertIn((request.method, request.url), [
+                    ("PUT", base + PREFIX + "favorites"), ("POST", base + PREFIX + "source-test"),
+                    ("PUT", base + PREFIX + "source-settings")])
             if request.url == f"https://desktop.{ZONE}/":
                 route.fulfill(content_type="text/html", body=f'<iframe width="538" height="346" src="{base}/#bfp=0fa912ec-44b9-4c5c-bbe7-bbbfe8a3f6ff"></iframe>')
                 return
@@ -815,7 +1020,14 @@ main.main()
         page.route("**/*", proxy)
         page.goto(base + ("/" if mode == "app" else "/preview/"))
         page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
-        self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 3)
+        self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 4 if mode == "app" else 3)
+        if mode == "app":
+            self.assertEqual([p for p in requests if p.startswith("/client/")][0], "/client/v1/session")
+        if scenario == "manage":
+            self.review_sources(page, mode, requests)
+            context.close()
+            self.assertEqual(errors, [])
+            return
         if scenario == "navigation":
             self.review_navigation(page, mode)
             self.review_index(page, mode, requests)
@@ -953,6 +1165,119 @@ main.main()
             self.assertFalse(any(path.startswith("/client/") for path in requests[before:]))
         context.close()
         self.assertEqual(errors, [])
+
+    def review_sources(self, page, mode, requests):
+        picker = page.locator("button.network")
+        dialog = page.get_by_role("dialog", name="网络与数据源")
+        def action(name):
+            return dialog.get_by_role("button", name=name, exact=True)
+        def card(name):
+            return dialog.locator(".source-card").filter(has_text=name)
+        def capture(step):
+            self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth"))
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+            if folder := os.getenv("EXPLORER_SCREENSHOTS"):
+                page.screenshot(path=str(Path(folder) / f"app-sources-{step}.png"))
+
+        picker.click()
+        if mode == "website":
+            self.assertEqual(action("添加数据源").count(), 0)
+            self.assertEqual(action("设为默认").count(), 0)
+            self.assertFalse(any(path.startswith("/client/") for path in requests))
+            return
+
+        action("添加数据源").click()
+        label = dialog.get_by_label("名称", exact=True)
+        origin = dialog.get_by_label("Explorer 源站地址", exact=True)
+        label.fill("家里的节点")
+        origin.fill("http://example.test")
+        action("检测连接").click()
+        dialog.get_by_text("地址格式有误", exact=False).wait_for()
+        self.assertFalse(self.custom.seen)
+        origin.fill(self.endpoint + "/")
+        self.custom.data[OVERVIEW] = dict(HEAD, schema_version="unsupported")
+        action("检测连接").click()
+        dialog.get_by_text("接口版本不兼容", exact=False).wait_for()
+        self.assertTrue(action("保存").is_disabled())
+        self.custom.data[OVERVIEW] = dict(HEAD, network=dict(NETWORK, chain_id="1"))
+        action("检测连接").click()
+        dialog.get_by_text("链身份不匹配", exact=False).wait_for()
+        self.assertTrue(action("保存").is_disabled())
+        self.custom.data[OVERVIEW] = HEAD
+        action("检测连接").click()
+        dialog.get_by_text("检测通过", exact=False).wait_for()
+        self.assertIn("已索引 #154,516", dialog.locator(".source-result").inner_text())
+        self.assertTrue(action("保存").is_enabled())
+        page.set_viewport_size({"width": 320, "height": 620})
+        action("保存").scroll_into_view_if_needed()
+        capture("test-320")
+        origin.fill("http://192.168.1.100:28080")
+        self.assertTrue(action("保存").is_disabled())
+        origin.fill(self.endpoint)
+        action("检测连接").click()
+        dialog.get_by_text("检测通过", exact=False).wait_for()
+        page.set_viewport_size({"width": 1280, "height": 820})
+        dialog.evaluate("el => el.scrollTop = 0")
+        capture("test-1280")
+        before = len(self.custom.seen)
+        action("保存").click()
+        home = card("家里的节点")
+        home.wait_for()
+        self.assertEqual(before, len(self.custom.seen))
+        self.assertTrue(card("内置来源").locator(".source-option").is_disabled())
+        self.assertNotIn("家里的节点", page.locator("aside").inner_text())
+        home.get_by_text("编辑").click()
+        label.fill("家中测试节点")
+        action("检测连接").click()
+        action("保存").click()
+        custom = card("家中测试节点")
+        custom.get_by_text("设为默认").click()
+        action("确认设为默认").click()
+        custom.get_by_text("默认来源", exact=True).wait_for()
+        self.assertTrue(custom.get_by_text("移除").is_disabled())
+        self.assertTrue(card("内置来源").locator(".source-option").is_disabled())
+        page.set_viewport_size({"width": 538, "height": 346})
+        custom.scroll_into_view_if_needed()
+        capture("choose-538")
+        action("关闭").click()
+        page.reload()
+        page.get_by_text("探索 USDB 网络", exact=True).wait_for()
+        self.assertNotIn("家中测试节点", page.locator("aside").inner_text())
+        # Simulate a new tab without a source preference. No traffic to the packaged origin.
+        self.app.tokens = 24
+        original = len(self.upstream.seen)
+        page.evaluate("sessionStorage.clear()")
+        page.reload()
+        page.locator(".source-badge").get_by_text("家中测试节点", exact=True).wait_for()
+        self.assertEqual(original, len(self.upstream.seen))
+        self.assertIn("HTTP 未加密", page.locator("footer").inner_text())
+        self.assertNotIn(self.endpoint, page.url)
+        self.assertNotIn(self.endpoint, page.evaluate("JSON.stringify(sessionStorage)"))
+        self.custom.data[OVERVIEW] = (503, {})
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("暂时无法连接数据源", exact=False).wait_for()
+        self.assertEqual(original, len(self.upstream.seen))
+        picker.click()
+        card("内置来源").get_by_text("设为默认").click()
+        action("确认设为默认").click()
+        card("内置来源").get_by_text("默认来源", exact=True).wait_for()
+        self.assertTrue(custom.get_by_text("移除").is_disabled())
+        card("内置来源").get_by_text("切换").click()
+        page.get_by_role("heading", name="探索 USDB 网络").wait_for()
+        self.assertEqual(page.locator(".source-badge").count(), 0)
+        picker.click()
+        custom.get_by_text("移除").click()
+        action("确认移除").click()
+        dialog.get_by_text("已移除数据源。", exact=True).wait_for()
+        self.assertEqual(custom.count(), 0)
+        action("关闭").click()
+        page.reload()
+        page.get_by_role("heading", name="探索 USDB 网络").wait_for()
+        picker.click()
+        action("添加数据源").wait_for()
+        self.assertEqual(dialog.locator(".source-option").count(), 1)
+        self.assertEqual(page.evaluate("operations"), [])
+        self.assertFalse(any(self.endpoint in p for p in requests))
 
     def review_navigation(self, page, mode):
         site = page.url.split("#")[0]

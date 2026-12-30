@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { ArrowLeftRight, ArrowRight, Bitcoin, Box, Link2, RefreshCw, Search } from "lucide-react"
-import { app, address, hash, height, identity, load, overview, reconcileIndex, passId, ReadError, bitcoinRef,
+import { app, address, hash, height, identity, load, overview, readDirectory, reconcileIndex, passId, ReadError, bitcoinRef,
   type Block, type Detail, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
 import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
 import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
@@ -25,7 +25,10 @@ const messages: Record<string, string> = {
   OWNER_REQUIRED: "请使用当前应用实例所有者的 BuckyOS 会话。",
   AUTH_UNAVAILABLE: "暂时无法验证 BuckyOS 会话。",
   BUSY: "当前服务繁忙，请稍后重试。",
-  SOURCE_DENIED: "数据源地址不符合公开网络策略，请联系应用管理员。",
+  SOURCE_DENIED: "数据源地址不符合访问策略，请检查地址与域名解析。",
+  SOURCES_UNAVAILABLE: "无法读取私有数据源，请检查应用存储或手动选择内置来源。",
+  SOURCES_INVALID_STORE: "私有数据源配置损坏，已保留原文件。可手动选择内置来源。",
+  SOURCES_CONFLICT: "其他窗口正在更新来源，请重试。",
   INDEX_UNAVAILABLE: "浏览器索引尚不可用，暂时无法查询详情。",
   NETWORK_MISMATCH: `数据源不属于当前网络（${activeNetwork.name}），已停止展示。`,
   CHAIN_IDENTITY_UNAVAILABLE: "数据源暂时无法核验链身份。",
@@ -464,12 +467,37 @@ function ChainPage({data, route}: {data: Data, route: string}) {
 function Client() {
   const [id, choose] = useState(preference)
   const [temporary, setTemporary] = useState(false)
+  const [attempt, retry] = useState(0)
+  const [problem, report] = useState("")
+  // Resolve the instance default locally before forwarding even an overview.
+  // Pin the tab so later default changes never redirect an existing query.
+  useEffect(() => {
+    if (id !== null) return
+    const controller = new AbortController()
+    report("")
+    readDirectory(controller.signal).then(auth => {
+      if (controller.signal.aborted) return
+      if (auth.expires <= Date.now()) throw new ReadError("LOGIN_REQUIRED")
+      const settings = auth.directory.settings
+      if (!settings?.preferred) throw new ReadError(settings?.error || "INVALID_DIRECTORY")
+      setTemporary(!rememberSource(settings.preferred))
+      choose(settings.preferred)
+    }).catch(error => {
+      if (!controller.signal.aborted) report(message(error instanceof ReadError ? error.message : "SOURCE_UNAVAILABLE"))
+    })
+    return () => controller.abort()
+  }, [id, attempt])
   function select(next: string) {
     setTemporary(!rememberSource(next))
     history.replaceState(null, "", prefix)
     window.scrollTo(0, 0)
     choose(next)
   }
+  if (id === null) return <main className="wrap"><section className="notice">
+    <h1>USDB Explorer</h1>
+    {problem ? <><p role="alert">{problem}</p><button onClick={() => retry(n => n+1)}>重试</button>
+      <NetworkPicker id="" saved={false} select={select}/></> : <p role="status">正在读取应用的数据源设置…</p>}
+  </section></main>
   return <Explorer key={id} sourceId={id} select={select} temporary={temporary}/>
 }
 
@@ -482,6 +510,7 @@ function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id:
     if (state.data || state.code) restorePosition()
   }, [state])
   const {active, path} = trail(route, state.data?.page)
+  const sourceName = state.data?.view.auth.directory.sources.find(item => item.id === sourceId)?.label
   const source = saved ? (app ? "当前应用的私有存储" : "当前浏览器") :
     state.source ?? (state.code ? "尚未核对" : "等待连接")
   return <>
@@ -493,7 +522,7 @@ function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id:
     <div className="wrap">
       <aside>
         {path}
-        {!saved && sourceId && sourceId !== "default" && <b className="source-badge">{sourceId}</b>}
+        {!saved && sourceId && sourceId !== "default" && <b className="source-badge">{sourceName ?? (sourceId.startsWith("user-") ? "自定义来源" : sourceId)}</b>}
         <div className="page-actions">
           {state.data && <PublicLink route={route} {...state.data}/>}
           <button onClick={saved ? () => refresh(n => n+1) : retry}><RefreshCw/>刷新</button>
