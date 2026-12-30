@@ -1,0 +1,330 @@
+"""Explicit, read-only acceptance against an operator-selected Explorer. No node admin access."""
+
+import http.client
+import json
+import os
+from pathlib import Path
+import time
+import unittest
+from urllib.parse import urlencode, urlsplit
+
+from common.explorer_client import ROOT, running
+from common.live_explorer import BASE, CATALOG, NETWORK, PREFIX, Live, preview, source
+
+ORIGIN = os.getenv("EXPLORER_LIVE_ORIGIN")
+CHROME = os.getenv("EXPLORER_CHROMIUM")
+SAMPLE = os.getenv("EXPLORER_LIVE_SAMPLE")
+TRANSFER = os.getenv("EXPLORER_LIVE_TRANSFER")
+OUT = os.getenv("EXPLORER_SCREENSHOTS")
+POLICY = dict(network=NETWORK, registry=CATALOG["btc_activation_registry_id"])
+
+
+def amount(value):
+    whole, part = divmod(int(value), 10**18)
+    return f"{whole:,}.{part:018}".rstrip("0").rstrip(".") + " USDB"
+
+
+class RecordedTestnet(unittest.TestCase):
+    """Use only the redacted public projection, even after the temporary chain resets."""
+
+    def test_historical_response(self):
+        sample = source.parse((ROOT / "tests/fixtures/client-testnet-v1.json").read_bytes())
+        network = sample["network"]
+        self.assertEqual(network["chain_id"], "202610030")
+        self.assertEqual(network["genesis_hash"],
+                         "0xb0b6ebc9a6c2e051855c2d61dff9a51635ea1db09c898a3c0126e27b9e779314")
+        block = source.record("block", sample["block"])
+        tx = source.record("transaction", sample["transaction"])
+        self.assertEqual(tx["block_number"], block["height"])
+        self.assertEqual(tx["gas_used"], block["gas_used"])
+        self.assertEqual(int(tx["fee"]["value"]), int(tx["gas_price"]) * int(tx["gas_used"]))
+        historical = dict(network=network, registry=sample["economics"]["selector"]["activation_registry_id"])
+        econ = source.economics(dict(schema_version=source.SCHEMA, economics=sample["economics"]),
+                                block["hash"], historical)["economics"]
+        self.assertEqual(econ["amounts"]["fees_atoms"], tx["fee"]["value"])
+        self.assertEqual(econ["selector"]["btc_height"], 975283)
+        self.assertEqual(amount(tx["fee"]["value"]), "0.000163185001142295 USDB")
+
+        raw = sample["anchors"]
+        index = source.anchor_summary(raw, network, {"height": raw["coverage"]["head"]})
+        first = source.anchor_row(sample["first_reference"], network)
+        self.assertEqual(first["parent_hash"], network["genesis_hash"])
+        group = index["recent"][-1]
+        self.assertEqual(group["btc_height"], first["btc_height"])
+        upper = int(group["last"])
+        for page in sample["references"]:
+            self.assertEqual((page["first"], page["last"]), (group["first"], group["last"]))
+            self.assertEqual(int(page["references"]), int(group["last"]) - int(group["first"]) + 1)
+            self.assertEqual(int(page["top"]), upper)
+            upper -= page["rows"]
+            self.assertEqual(int(page["bottom"]), upper + 1)
+        self.assertEqual(upper + 1, int(first["height"]))
+        query = urlencode(dict(height=first["btc_height"], state=first["system_state_id"]))
+        events = source.event_page(sample["events"], first["pass_id"], "/history?" + query, network)
+        self.assertEqual(events["snapshot_id"], first["snapshot_id"])
+        self.assertEqual(events["items"][0]["event_type"], "mint")
+
+
+@unittest.skipUnless(ORIGIN, "requires a designated live Explorer")
+class LiveExplorer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.live = Live(ORIGIN)
+        cls.server = cls.enterClassContext(running(preview(cls.live)))
+        cls.site = "http://" + cls.server.host + BASE
+        txs = cls.live.read("/api/v2/transactions?filter=validated")["items"]
+        if not txs:
+            raise unittest.SkipTest("requires a mined transaction")
+        cls.tx = source.record("transaction", txs[0])
+        cls.block = source.record("block", cls.live.read("/api/v2/blocks/" + cls.tx["block_number"]))
+        cls.hash = cls.block["hash"]
+        econ = cls.live.read("/api/usdb/v1/blocks/" + cls.hash + "/economics")
+        cls.report = source.economics(econ, cls.hash, POLICY)["economics"]
+
+    def test_api(self):
+        from public_checks import check_explorer
+        # Exercise the CLI visitor checks, without pretending to have the private
+        # trace preflight or a second independent RPC.
+        origin = self.live.origin
+        checkpoint = {"number": int(self.block["height"]), "hash": self.hash}
+        report = check_explorer({"ingress": {"explorer_url": origin}, "rpc": {"read_url": origin + "/rpc"}},
+                                CATALOG, preflight_report={"transaction": self.tx["hash"], "checkpoint": checkpoint})
+        self.assertEqual(report["status"], "CHECKED")
+        self.assertEqual(self.live.read("/network.json")["chainId"], NETWORK["chain_id_hex"])
+        self.assertEqual(self.live.read("/api/faucet/v1/status")["status"], "ready")
+        b = self.live.read("/api/v2/blocks/" + self.hash + "/transactions")
+        if not b.get("next_page_params"):
+            self.assertIn(self.tx["hash"], [t["hash"] for t in b["items"]])
+        self.assertEqual(self.report["parent_hash"], self.block["parent_hash"])
+        self.assertEqual(self.report["block_number"], self.block["height"])
+        selected = self.report["selector"]
+        path = "/api/usdb/v1/passes/" + selected["pass_id"] + "?" + urlencode(
+            dict(height=selected["btc_height"], state=selected["system_state_id"]))
+        profile = source.pass_detail(self.live.read(path), selected["pass_id"], path, POLICY)
+        self.assertEqual(profile["external_state"]["snapshot_id"], selected["snapshot_id"])
+        print("cross-check", self.block["height"], selected["btc_height"], self.tx["fee"]["value"])
+
+    def start_browser(self):
+        from playwright.sync_api import sync_playwright
+        driver = self.enterContext(sync_playwright())
+        browser = driver.chromium.launch(executable_path=CHROME)
+        self.addCleanup(browser.close)
+        self.page = browser.new_page(viewport={"width": 1360, "height": 930}, service_workers="block")
+        self.page.set_default_timeout(14000)
+        self.requests = []
+        self.page.route("**/*", self.route)
+
+    def route(self, route):
+        req = route.request
+        if req.method != "GET" or not req.url.startswith((self.live.origin + "/", self.site.removesuffix(BASE) + "/")):
+            return route.abort()
+        if "/api/" in req.url:
+            self.requests.append(urlsplit(req.url).path)
+        route.continue_()
+
+    def visit(self, label, url, text):
+        # Force a full document load on both sites, including hash routes.
+        self.page.goto("about:blank")
+        self.requests.clear()
+        started = time.monotonic()
+        self.page.goto(url, wait_until="domcontentloaded")
+        self.page.get_by_text(text, exact=True).first.wait_for()
+        print(label, "ms", round(1000 * (time.monotonic() - started)), "API requests", len(self.requests), flush=True)
+        return self.page.locator("body").inner_text()
+
+    def capture(self, label):
+        if OUT:
+            dest = Path(OUT)
+            dest.mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=str(dest / (label + ".png")))
+
+    @unittest.skipUnless(CHROME and TRANSFER, "requires an existing nonzero transaction and Chromium")
+    def test_transfer(self):
+        # Use the RPC object for the amount and the mined receipt for the fee.
+        # The CLI visitor check covers the canonical block and the API projection.
+        from public_checks import ReadRpc, check_explorer, fetch
+        txid = source.identifier(TRANSFER)
+        origin = self.live.origin
+        rpc = origin + "/rpc"
+        tx = fetch(rpc, {"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionByHash",
+                         "params": [txid]})["result"]
+        receipt = ReadRpc(rpc)("eth_getTransactionReceipt", [txid])
+        self.assertEqual(tx["hash"], txid)
+        self.assertEqual(tx["blockHash"], receipt["blockHash"])
+        self.assertEqual(int(receipt["status"], 16), 1)
+        value = int(tx["value"], 16)
+        self.assertGreater(value, 0)
+        fee = int(receipt["gasUsed"], 16) * int(receipt["effectiveGasPrice"], 16)
+        checkpoint = {"number": int(tx["blockNumber"], 16), "hash": tx["blockHash"]}
+        report = check_explorer({"ingress": {"explorer_url": origin}, "rpc": {"read_url": rpc}},
+                                CATALOG, preflight_report={"transaction": txid, "checkpoint": checkpoint})
+        self.assertEqual(report["status"], "CHECKED")
+        row = self.live.read("/api/v2/transactions/" + txid)
+        self.assertEqual(int(row["value"]), value)
+        self.start_browser()
+        legacy = self.visit("legacy transfer", origin + "/tx/" + txid, "Transaction fee")
+        self.assertIn(txid, legacy)
+        self.assertIn(amount(value), legacy)
+        body = self.visit("transfer", self.site + PREFIX + "transaction/" + txid, "交易详情")
+        self.assertIn(amount(value), body)
+        self.assertIn(amount(fee), body)
+        self.capture("live-transfer")
+
+    @unittest.skipUnless(CHROME, "requires a local Chromium executable")
+    def test_site(self):
+        self.start_browser()
+        page = self.page
+        self.visit("home", self.site, "探索 USDB 网络")
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(page.locator(".row").count(), 8)
+        self.capture("live-overview")
+        root = self.site + PREFIX
+        body = self.visit("block", root + "block/" + self.hash, "块内交易")
+        self.assertIn(self.hash, body)
+        self.assertIn(f"{int(self.block['gas_used']):,}", body)
+        body = self.visit("transaction", root + "transaction/" + self.tx["hash"], "交易详情")
+        self.assertIn(amount(self.tx["fee"]["value"]), body)
+        self.assertIn(amount(self.tx["value"]), body)
+        self.capture("live-transaction")
+        body = self.visit("anchor", root + "anchor/" + self.block["height"], "出块时的矿工证")
+        self.assertIn(self.hash, body)
+        self.assertTrue(page.url.endswith(self.hash))
+        self.assertEqual(sum(p.endswith("/economics") for p in self.requests), 1)
+        self.assertIn("本块发行与手续费", body)
+        self.assertIn(self.report["selector"]["pass_id"], body)
+        self.assertIn(f"{self.report['selector']['btc_height']:,}", body)
+        self.assertIn(amount(self.report["amounts"]["fees_atoms"]), body)
+        self.capture("live-anchor")
+        page.reload()
+        page.get_by_text("出块时的矿工证", exact=True).wait_for()
+        self.assertTrue(page.url.endswith(self.hash))
+        for route in ("blocks", "transactions", "address/" + self.tx["from"]["hash"]):
+            page.goto(root + route)
+            first = page.locator(".row a").first
+            before = first.get_attribute("href")
+            page.get_by_text("下一页", exact=True).click()
+            page.get_by_text("第一页", exact=True).wait_for()
+            self.assertNotEqual(before, first.get_attribute("href"))
+            page.get_by_text("上一页", exact=True).click()
+            page.get_by_text("下一页", exact=True).wait_for()
+            self.assertEqual(page.url, root + route)
+            self.assertGreater(page.evaluate("window.scrollY"), 0)
+        page.set_viewport_size({"width": 320, "height": 840})
+        self.visit("narrow", root + "anchor/1", "出块时的矿工证")
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        self.capture("live-narrow")
+
+    @unittest.skipUnless(CHROME, "requires a local Chromium executable")
+    def test_legacy(self):
+        self.start_browser()
+        origin = self.live.origin
+        self.visit("legacy network", origin + "/usdb", "USDB chain head")
+        self.page.get_by_text("Add network to wallet", exact=True).wait_for()
+        wallet = self.page.get_by_text("Add network to wallet", exact=True)
+        if not wallet.is_enabled():
+            self.assertIn("requires an HTTPS", self.page.locator("#wallet-network-feedback").inner_text())
+        print("wallet button enabled", wallet.is_enabled())
+        self.visit("legacy passes", origin + "/usdb/passes", "Active standard passes")
+        self.visit("legacy faucet", origin + "/usdb/faucet", "Receive test USDB")
+        body = self.visit("legacy block", origin + "/block/" + self.hash, "Gas used")
+        self.assertIn(f"{int(self.block['gas_used']):,}", body)
+        body = self.visit("legacy transaction", origin + "/tx/" + self.tx["hash"], "Transaction fee")
+        self.assertIn(self.tx["hash"], body)
+        body = self.visit("legacy anchor", origin + "/usdb/economics?block=" + self.block["height"], "Selected Miner Pass")
+        self.assertIn(self.hash, body)
+        self.assertIn(self.report["selector"]["pass_id"], body)
+        self.assertIn(f"{self.report['selector']['btc_height']:,}", body)
+        self.assertIn(amount(self.report["amounts"]["fees_atoms"]), body)
+        self.capture("legacy-economics")
+
+    def test_rollback(self):
+        local = Live(self.site.removesuffix(BASE))
+
+        def status(path, method="GET", headers=None):
+            client = http.client.HTTPConnection(self.server.host, timeout=5)
+            try:
+                client.request(method, path, headers=headers or {})
+                return client.getresponse().status
+            finally:
+                client.close()
+
+        self.assertEqual(status(BASE), 200)
+        for path in ("/", "/rpc", "/network.json", "/api/faucet/v1/status", BASE + "../index.html"):
+            self.assertEqual(status(path), 404)
+        self.assertEqual(status(BASE, headers={"Host": "other.example"}), 404)
+        self.assertEqual(status("/api/usdb/v1/overview", "POST"), 501)
+        self.server.enabled = False
+        try:
+            self.assertEqual(status(BASE), 404)
+            self.assertEqual(self.live.head()["network"], NETWORK)
+        finally:
+            self.server.enabled = True
+        self.assertEqual(status(BASE), 200)
+        self.assertEqual(local.head()["network"], NETWORK)
+
+    @unittest.skipUnless(SAMPLE and CHROME, "requires the gateway sample and Chromium")
+    def test_reverse_sample(self):
+        # Replay only the new API extension. Keep legacy data live and verify
+        # the sample still belongs to the same canonical branch before using it.
+        sample = source.parse(Path(SAMPLE).read_bytes())
+        for key in ("bundle_id", "chain_id", "genesis_block_hash", "btc_network_id",
+                    "btc_rules_scope", "btc_index_origin_height", "btc_activation_registry_id"):
+            self.assertEqual(sample["catalog"][key], CATALOG[key])
+        limit = sample["anchors"]["coverage"]
+        observed = self.live.read("/api/v2/blocks/" + limit["through"])
+        self.assertEqual(observed["hash"], limit["hash"])
+        events = sample["events"]
+        h, btc = str(events["btc_height"]), events["bitcoin_hash"]
+        query = urlencode(dict(height=h, state=events["system_state_id"]))
+        path = "/api/usdb/v1/passes/" + events["pass_id"]
+        profile = source.pass_detail(self.live.read(path + "?" + query), events["pass_id"], path + "?" + query, POLICY)
+        self.assertEqual(profile["external_state"]["stable_block_hash"], btc)
+        self.assertEqual(profile["external_state"]["snapshot_id"], events["snapshot_id"])
+        event_path = path + "/history?" + query
+        data = {event_path: source.event_page(events, events["pass_id"], event_path, NETWORK)}
+        base = "/api/usdb/v1/bitcoin/blocks/"
+        cursor = ""
+        for page in sample["pages"]:
+            target = base + btc + cursor
+            data[target] = source.bitcoin_page(page, btc, target, NETWORK)
+            cursor = "?cursor=" + page["next_cursor"] if "next_cursor" in page else ""
+        self.assertFalse(cursor)
+        data[base + h] = data[base + btc]
+        self.start_browser()
+        browser = self.page
+        origin = self.site.removesuffix(BASE)
+
+        def extension(route):
+            target = route.request.url.removeprefix(origin)
+            if target == "/api/usdb/v1/overview":
+                original = route.fetch(max_redirects=0)
+                self.assertTrue(original.ok)
+                route.fulfill(json=dict(original.json(), anchors=sample["anchors"]))
+            elif target in data:
+                route.fulfill(json=data[target])
+            else:
+                route.fallback()
+
+        browser.route(origin + "/api/usdb/v1/**", extension)
+        browser.goto(self.site + PREFIX + "btc/" + h)
+        total = 0
+        for i, page in enumerate(sample["pages"]):
+            if i:
+                browser.get_by_text("下一页", exact=True).click()
+            first = page["items"][0]
+            browser.get_by_text(f"USDB #{int(first['height']):,}", exact=True).wait_for()
+            self.assertIn(btc, browser.url)
+            self.assertEqual(browser.locator(".row").count(), len(page["items"]))
+            total += len(page["items"])
+            if i == 0:
+                self.capture("gateway-sample")
+        self.assertEqual(total, int(page["references"]))
+        self.assertEqual(browser.locator("a[data-next]").count(), 0)
+        browser.get_by_text("核对本块锚点", exact=True).last.click()
+        browser.get_by_text("矿工证历史事件", exact=True).click()
+        browser.get_by_text("事件 #" + events["items"][0]["event_id"], exact=True).wait_for()
+        self.capture("gateway-events")
+
+
+if __name__ == "__main__":
+    unittest.main()

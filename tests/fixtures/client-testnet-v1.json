@@ -1,0 +1,149 @@
+{
+  "network": {
+    "bundle_id": "usdb-testnet-v1",
+    "chain_id": "202610030",
+    "chain_id_hex": "0xc13956e",
+    "genesis_hash": "0xb0b6ebc9a6c2e051855c2d61dff9a51635ea1db09c898a3c0126e27b9e779314",
+    "btc_network": "btc-mainnet",
+    "btc_index_origin_height": 963800
+  },
+  "block": {
+    "hash": "0x88f9032316c1c8c5a40d1279c1d143883df05fae1194bf8add50076a246b2f4e",
+    "gas_used": "163185",
+    "gas_limit": "30000000",
+    "parent_hash": "0x7cf6e4c6caff08184402f16e56e90aee25d1d410b2278d6501c0e48d9d65a3a6",
+    "height": "154417",
+    "transactions_count": "1",
+    "timestamp": "2026-11-10T11:47:10.000000Z"
+  },
+  "transaction": {
+    "hash": "0x77ee872d0921bfde295711dde9fa011f8b8831f061e5602ea79a6dc72e1f0f9f",
+    "gas_used": "163185",
+    "gas_limit": "167286",
+    "position": "0",
+    "gas_price": "1000000007",
+    "block_number": "154417",
+    "timestamp": "2026-11-10T11:47:10.000000Z",
+    "status": "ok",
+    "value": "0",
+    "fee": {
+      "value": "163185001142295",
+      "type": "actual"
+    }
+  },
+  "economics": {
+    "schema_version": "usdb-block-economics:v1",
+    "block_number": "154417",
+    "block_hash": "0x88f9032316c1c8c5a40d1279c1d143883df05fae1194bf8add50076a246b2f4e",
+    "parent_hash": "0x7cf6e4c6caff08184402f16e56e90aee25d1d410b2278d6501c0e48d9d65a3a6",
+    "status": "verified",
+    "selector": {
+      "btc_height": 975283,
+      "snapshot_id": "04e749192d18d9fa7c89dcff6f879d8ba19cd7e7263056b06cd5b525c30279f3",
+      "system_state_id": "20bbfc5c0fc0becb68b9e1b1c807b2921f1b2b82a5d8afc60daec543eaaee010",
+      "activation_registry_id": "53b4bfed53b55a4accbd947d04d113a684f1af896d39d2d9bd984e07ad543f32",
+      "pass_id": "888d58e72a5520f9b4a87d420bf1d619547e0afc9ad484f8cb4ffc0a88e48e7fi0",
+      "btc_anchor_age_blocks": 55
+    },
+    "versions": {
+      "btcAnchorPolicyVersion": 1
+    },
+    "amounts": {
+      "emission_atoms": "258613598904791",
+      "miner_emission_atoms": "258613598904791",
+      "fees_atoms": "163185001142295",
+      "miner_fees_atoms": "97911000685377",
+      "dao_fees_atoms": "65274000456918"
+    }
+  },
+  "anchors": {
+    "status": "backfilling",
+    "coverage": {
+      "through": "76",
+      "hash": "0x65d71b060109857ca18799ccf3ce674a2c10ca6a614769701cdcf48f793bf4d1",
+      "head": "478653"
+    },
+    "latest": {
+      "height": "76",
+      "hash": "0x65d71b060109857ca18799ccf3ce674a2c10ca6a614769701cdcf48f793bf4d1",
+      "parent_hash": "0xd304f0e9ad98e9cf19c1a683bf77b3672243a2badefe170c2e92c0bdd1277f77",
+      "btc_height": 970640,
+      "age": 6,
+      "snapshot_id": "1dd043b10b1f93c00f028b0ac9f8715dec4c2aefd997be4a64787aec9c3af804",
+      "system_state_id": "ff1653b078d3df93a7841822629bedbc228759aa69601bcb6e87af462e1dface",
+      "pass_id": "888d58e72a5520f9b4a87d420bf1d619547e0afc9ad484f8cb4ffc0a88e48e7fi0"
+    },
+    "recent": [
+      {
+        "btc_height": 970640,
+        "first": "70",
+        "last": "76"
+      },
+      {
+        "btc_height": 970639,
+        "first": "67",
+        "last": "69"
+      },
+      {
+        "btc_height": 970638,
+        "first": "1",
+        "last": "66"
+      }
+    ],
+    "bitcoin_hash": "000000000000000000017e0cade36234081aca4116204987e6f2ad995e8d4794",
+    "updated_at": "2026-12-30T12:13:58Z"
+  },
+  "references": [
+    {
+      "first": "1",
+      "last": "66",
+      "references": "66",
+      "rows": 25,
+      "top": "66",
+      "bottom": "42"
+    },
+    {
+      "first": "1",
+      "last": "66",
+      "references": "66",
+      "rows": 25,
+      "top": "41",
+      "bottom": "17"
+    },
+    {
+      "first": "1",
+      "last": "66",
+      "references": "66",
+      "rows": 16,
+      "top": "16",
+      "bottom": "1"
+    }
+  ],
+  "first_reference": {
+    "height": "1",
+    "hash": "0xa47e2044a61e1747198dcfb0a1880417e84fffb40091492b2af756ee2bfa35ef",
+    "parent_hash": "0xb0b6ebc9a6c2e051855c2d61dff9a51635ea1db09c898a3c0126e27b9e779314",
+    "btc_height": 970638,
+    "age": 0,
+    "snapshot_id": "e511ff82df2f0c152a24e52271cb5f970c4361769f6891b1c1f015aa5420c9f5",
+    "system_state_id": "cb8a040c078a7de8856bdafd291eb1953e4fdceba2f0f5880803b6889aa94600",
+    "pass_id": "888d58e72a5520f9b4a87d420bf1d619547e0afc9ad484f8cb4ffc0a88e48e7fi0"
+  },
+  "events": {
+    "bitcoin_hash": "0000000000000000000148113d1b74785006e306bfb250e3b29f6b6e3e5b81f4",
+    "btc_height": 970638,
+    "items": [
+      {
+        "block_height": 969860,
+        "event_id": "2",
+        "event_type": "mint",
+        "state": "active"
+      }
+    ],
+    "pass_id": "888d58e72a5520f9b4a87d420bf1d619547e0afc9ad484f8cb4ffc0a88e48e7fi0",
+    "schema_version": "usdb-explorer-public:v1",
+    "snapshot_id": "e511ff82df2f0c152a24e52271cb5f970c4361769f6891b1c1f015aa5420c9f5",
+    "system_state_id": "cb8a040c078a7de8856bdafd291eb1953e4fdceba2f0f5880803b6889aa94600",
+    "total": "1"
+  }
+}
