@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "USDB Explorer client M0: required overview fields for usdb-testnet-v1",
+  "description": "Minimum read projection of GET /api/usdb/v1/overview. Unknown fields are ignored. Compare hashes and heights separately.",
+  "type": "object",
+  "required": ["schema_version", "updated_at", "network", "chain", "explorer", "indexer"],
+  "properties": {
+    "schema_version": {"const": "usdb-explorer-public:v1"},
+    "updated_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "network": {
+      "type": "object",
+      "required": ["bundle_id", "chain_id", "chain_id_hex", "genesis_hash", "btc_network", "btc_index_origin_height"],
+      "properties": {
+        "bundle_id": {"const": "usdb-testnet-v1"},
+        "chain_id": {"const": "202610030"},
+        "chain_id_hex": {"const": "0xc13956e"},
+        "genesis_hash": {"const": "0xb0b6ebc9a6c2e051855c2d61dff9a51635ea1db09c898a3c0126e27b9e779314"},
+        "btc_network": {"const": "btc-mainnet"},
+        "btc_index_origin_height": {"const": 963800}
+      }
+    },
+    "chain": {
+      "type": "object",
+      "required": ["height", "hash", "timestamp"],
+      "properties": {
+        "height": {"$ref": "#/$defs/decimal"},
+        "hash": {"$ref": "#/$defs/hash"},
+        "timestamp": {"$ref": "#/$defs/decimal"}
+      }
+    },
+    "explorer": {
+      "type": "object",
+      "required": ["status"],
+      "oneOf": [
+        {
+          "properties": {
+            "status": {"const": "ready"},
+            "height": {"$ref": "#/$defs/decimal"},
+            "hash": {"$ref": "#/$defs/hash"}
+          },
+          "required": ["height", "hash"]
+        },
+        {"properties": {"status": {"enum": ["empty", "unavailable"]}}}
+      ]
+    },
+    "indexer": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "query_ready": {"type": "boolean"},
+        "consensus_ready": {"type": "boolean"},
+        "btc_height": {"$ref": "#/$defs/btcHeight"},
+        "btc_stable_height": {"$ref": "#/$defs/btcHeight"},
+        "error_code": {"type": "string"}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "status": {"const": "ready"},
+            "query_ready": {"const": true},
+            "consensus_ready": {"const": true},
+            "btc_height": {"type": "integer"}
+          },
+          "required": ["query_ready", "consensus_ready", "btc_height", "btc_stable_height"]
+        },
+        {
+          "properties": {"status": {"const": "syncing"}},
+          "required": ["query_ready", "consensus_ready", "btc_height", "btc_stable_height"]
+        },
+        {"properties": {"status": {"const": "unavailable"}}}
+      ]
+    }
+  },
+  "$defs": {
+    "decimal": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$", "maxLength": 20},
+    "hash": {"type": "string", "pattern": "^0x[0-9a-f]{64}$"},
+    "btcHeight": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295}
+  }
+}

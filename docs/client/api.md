@@ -1,0 +1,70 @@
+# 客户端读取契约 v1 · M0 草案
+
+[M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
+
+## 数据源与网络
+
+发布时将已审核的来源 ID 映射到网络目录、一个确定的 HTTPS origin、公共分享基址和允许的操作集。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
+
+[测试网目录](../../explorer/networks/usdb-testnet-v1.json)与[固定上游契约](../../explorer/networks/usdb-testnet-v1.contract.json)是预期身份的依据。禁止从服务的第一次响应学习预期值。[overview.schema.json](overview.schema.json) 是测试网概览最小字段投影，用于样本验收，允许忽略其他字段。它不代替实际网络身份核验和跨字段检查。
+
+| 预期字段 | 公开响应 | 判定 |
+| --- | --- | --- |
+| `bundle_id` | `network.bundle_id` | `usdb-testnet-v1` |
+| `chain_id` | `network.chain_id` 和 `chain_id_hex` | 十进制字符串 `202610030` 和 `0xc13956e` 同时正确 |
+| `genesis_block_hash` | `network.genesis_hash` | 比较目录中的完整 32 字节哈希，不能使用 genesis 文件摘要替代 |
+| `btc_network_id` 与 `btc_index_origin_height` | `network.btc_network` 与 `btc_index_origin_height` | `btc-mainnet`、`963800`。USDB 测试网使用 BTC 主网状态 |
+| `btc_activation_registry_id` | 矿工证 `external_state.activation_registry_id`，经济报告 `selector.activation_registry_id` | 概览不提供此字段，有对应状态才对照目录校验 |
+
+身份一致仅表明接口声明与目录相符。[网关](../../gateway/main.go)会检查其链上游的 chain ID 与创世块。客户端不能由此宣称独立验证了共识、归档完整性或全网同步。`network.json`、图标与钱包字段是展示或钱包提示，不能动态授权新来源。主网须另有正式目录、网关和样本，测试网重置或创世变化视为新网络，按 `bundle_id + chain_id + genesis_hash` 隔离收藏和路由。
+
+## 操作面
+
+下表为拟定的固定操作和上游读取映射。网站适配器直接读取右侧 GET。M2 的 App 通过同源 `GET /client/v1/{sourceId}/{operation}` 查询，由 Worker 将命名参数转换到右侧。此路径只属于规划中的 App，不改变现网。传输层成功时返回对应上游业务 JSON 的受限投影，客户端统一解析。未知操作、额外、重复或空参数返回 400。表中带 `*` 的 Blockscout 查询需在 M1/M3 固定真实响应样本，网关允许分类不等于各后端版本都实现了对应字段。
+
+| operation | 参数 | 上游路径与约束 | 页面 |
+| --- | --- | --- | --- |
+| `overview` | 无 | `/api/usdb/v1/overview` | 身份、链头、索引、矿工证能力 |
+| `blocks` | 分页 | `/api/v2/blocks?type=block` | 最新区块 |
+| `block` * | `ref` | `/api/v2/blocks/{ref}` | 高度或哈希详情 |
+| `block-transactions` * | `ref`、分页 | `/api/v2/blocks/{ref}/transactions` | 块内交易 |
+| `transactions` * | 分页 | `/api/v2/transactions?filter=validated` | 已打包交易 |
+| `transaction` * | `hash` | `/api/v2/transactions/{hash}` | 金额、回执状态、费用 |
+| `address` * | `address` | `/api/v2/addresses/{address}` | 余额 |
+| `address-transactions` * | `address`、分页 | `/api/v2/addresses/{address}/transactions` | 地址活动 |
+| `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
+| `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 内部调用，独立于顶层交易 |
+| `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
+| `pass` | `id`，可选 `height,state` | `/api/usdb/v1/passes/{id}` | 经济属性、铭文关系 |
+| `economics` | `ref` | `/api/usdb/v1/blocks/{ref}/economics` | 绑定区块的经济报告 |
+
+参数按操作独立校验。`ref` 允许规范无符号十进制 uint64 区块高度或小写 `0x` 加 64 位十六进制哈希。`address` 为 `0x` 加 40 位十六进制。`id` 为小写 64 位十六进制、`i` 和规范十进制 uint32 序号。十进制除零本身不得有前导零。按参数编码，禁止拼接原始查询串或服务返回的 URL。Worker 首版仅开放已验收的操作和字段，尚无分页样本的操作只允许第一页。
+
+`/rpc` 允许广播签名交易，App 不代理 RPC。`/api/faucet/v1/claims` 的 POST 受来源和限额约束，App 不代理领取、补款或管理。私有 Indexer、管理 API、`/socket`、任意 Blockscout 路径均不在读取范围内。详情见[现有前端](../../frontend/README.md)、[网关分类](../../gateway/explorer.go)和[水龙头](../faucet-api.md)。
+
+## 解析与刷新
+
+1. **先核对概览**。外层 `schema_version` 必须为 `usdb-explorer-public:v1`。`updated_at` 是 UTC 采样时间，`chain.timestamp` 是块时间秒数字符串。可选服务失败时单独降级。未知主版本、来源身份冲突或身份校验不可用时阻断该来源，旧值不能继续呈现为已确认。
+2. **判定索引**。`explorer.status=ready` 时取 `height/hash`。同高同哈希表示该次采样追上链头。低于链头时展示缺口与已覆盖范围。高于链头可能是采样时序，重新读取两侧再判定。同高不同哈希立即撤下相关结果，重验后仍冲突则阻断展示。`empty` 表示尚无索引，`unavailable` 表示无法读取。`/api/v2` 不自带网络身份，限定同一来源，核对可比高度上的区块哈希和详情标识，无法核实时标明未核对。
+3. **判定矿工证**。`indexer.status=ready`、`query_ready` 与 `consensus_ready` 都为真且有 `btc_height` 才可查询。`btc_stable_height` 可空，未知时不得用其他高度替代。`syncing` 或 `unavailable` 只关闭受影响功能。BTC 高度是 uint32，不能与 USDB 高度相减。
+4. **精确值**。USDB 高度、时间、能量、总数和 atoms 以规范十进制字符串进入领域层，检验范围后用整数运算，1 USDB = 10¹⁸ atoms。对 Blockscout 的 JSON 数字在解码之前做无损处理，拒绝已失去精度的数据。缺失、空值、空列表、零余额、合约创建时的空接收方分别呈现。交易执行状态与已打包、已确认分开。
+5. **搜索**。完整地址查地址，十进制高度查区块，铭文 ID 查矿工证。32 字节哈希在预算内同时查交易、区块，按响应标识核对，两个有效结果由用户选择。只有两个明确的未找到才报告无匹配。任一超时、索引不足或未支持，说明仍有未覆盖结果。禁止将任意输入作为路径透传。
+6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户排行和内部调用的[路由样本](../../gateway/explorer_test.go)分别含余额、地址与交易位置等不同键。矿工证列表每页 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、注册表或状态改变时丢弃整组分页。
+7. **区块经济**。使用详情哈希读取，响应的 `economics.schema_version` 为 `usdb-block-economics:v1`，外层无 `updated_at`。核对 `block_hash/block_number`。`verified` 时才显示 `amounts.emission_atoms`、`fees_atoms`、`miner_fees_atoms` 和 `dao_fees_atoms`。矿工证链接携带 `selector.pass_id`、`btc_height` 与 `system_state_id`。`genesis_not_applicable` 显示不适用。`usdb_semantics` 标为 `not_qualified` 的奖励、供应和手续费分配不显示，不重算共识公式，也不由单块推导全网供应。
+8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。客户端每视图初始最多 3 个并发查询，前台 15 秒刷新，无重叠轮询。单次端到端目标上限 15 秒。遇到限流或服务繁忙采用有上限的指数退避并加入抖动，尊重合法的 `Retry-After`。停止后台轮询，恢复前台重验。
+
+## 失败映射
+
+| 观察 | UI 与处理 |
+| --- | --- |
+| App 401 / 403 | 清除受保护视图。提示重新登录或无权限，禁止切到访客入口 |
+| 身份不符或 `CHAIN_IDENTITY_UNAVAILABLE` | 分别说明身份冲突或无法确认，暂停该来源 |
+| 400 / 明确 404 | 纠正格式 / 仅说明该来源当前未找到，保留索引进度 |
+| 409 `STATE_CHANGED` | 撤下旧快照，提示从最新第一页重查，不拼接游标 |
+| 409 `BLOCK_NOT_CANONICAL` | 撤下分配结果，按高度重新定位规范块并标明哈希变化 |
+| 429、`BUSY`、超时 | 显示受限或暂不可达与重试入口，避免多个组件各自立即重试 |
+| `INDEXER_*`、`HISTORY_UNAVAILABLE` | 区分同步、未配置、版本、身份和历史缺失，保留独立链查询 |
+| `ECONOMICS_NODE_UPGRADE_REQUIRED` | 详情可读，提示数据源尚不支持区块经济 |
+| 502、非 JSON、错标识、超限、未知版本 | 丢弃该响应。只展示受控错误说明，不输出原始上游内容 |
+
+现有 USDB 错误在 `error.code` 中。Blockscout 和代理错误可能是不同 JSON 或纯文本。M2 Worker 将失败归一为 `{ "error": { "code": "...", "retryable": false } }` 和相应 HTTP 状态。浏览器与 Worker 共同执行身份、对象绑定和能力判断，不因 App 登录成功跳过来源校验。

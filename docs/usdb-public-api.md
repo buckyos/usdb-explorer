@@ -1,8 +1,9 @@
 # USDB public read API v1
 
 The gateway owns `/api/usdb/v1/` independently of Blockscout's `/api/v2/`.
-All routes accept GET only. Responses use `schema_version: usdb-explorer-public:v1`,
-`Cache-Control: no-store`, and a UTC `updated_at` on success. Browser pages use
+All routes accept GET only. Responses use `schema_version: usdb-explorer-public:v1`
+and `Cache-Control: no-store`. Successful overview and pass responses include
+a UTC `updated_at`. Block economics is bound to a specific block hash. Browser pages use
 same-origin requests. No private indexer method is added to the public JSON-RPC
 allowlist.
 
@@ -15,6 +16,17 @@ See [Faucet API](faucet-api.md) and [operator handbook](handbook/faucet.md).
 | `/overview` | none | Public wallet/network identity, USDB head, Blockscout indexed height and indexer readiness |
 | `/passes` | optional `height`, `state`, `cursor` | Active Standard candidates, total, exact external state, next cursor |
 | `/passes/{inscription_id}` | optional `height`, `state` | Pass profile and inscription relations from one external state |
+| `/blocks/{ref}/economics` | none | Validated economics report for a canonical USDB block |
+
+Block references are canonical decimal uint64 heights or lowercase `0x` hashes
+with 64 hex digits. The `economics` object uses `usdb-block-economics:v1`.
+For `verified` blocks, bind the report to the displayed `block_hash` and
+`block_number`. The report contains the selected pass and BTC state in
+`selector`, issuance and fee splits in `amounts`, and an ordered `transactions`
+array with per-transaction fees. Amounts in atoms are decimal strings.
+Genesis returns `genesis_not_applicable` with no selector, versions or amounts.
+On `BLOCK_NOT_CANONICAL`, discard the report and resolve the canonical block
+again. See [client contract](client/api.md) for the planned read-only consumers.
 
 Inscription IDs use 64 lowercase hex characters, `i`, and a canonical uint32
 index. Height is canonical decimal uint32. State is a lowercase 32-byte hex
@@ -46,7 +58,7 @@ hints; wallets may ignore them and no native-token listing is implied.
 
 The overview distinguishes unavailable optional services from the USDB head.
 Pass queries require a query-ready and consensus-ready indexer. A chain identity
-failure closes both routes. Requests share the gateway's peer rate limiter and
+failure closes every route. Requests share the gateway's peer rate limiter and
 eight-request concurrency bound; the full operation is limited to 12 seconds.
 The optional indexer part of overview has its own four-second deadline so an
 unreachable indexer does not consume the entire overview budget. Upstream bodies
@@ -58,12 +70,12 @@ They never include upstream endpoint URLs, RPC messages or `error.data`.
 | HTTP | Codes |
 | --- | --- |
 | 400 | `INVALID_QUERY` |
-| 404 | `PASS_NOT_FOUND`, `NOT_FOUND` |
+| 404 | `PASS_NOT_FOUND`, `BLOCK_NOT_FOUND`, `NOT_FOUND` |
 | 405 | `READ_ONLY` |
-| 409 | `STATE_CHANGED` |
+| 409 | `STATE_CHANGED`, `BLOCK_NOT_CANONICAL` |
 | 429 | `RATE_LIMITED` |
 | 502 | `INVALID_UPSTREAM_RESPONSE` |
-| 503 | `INDEXER_NOT_CONFIGURED`, `INDEXER_NOT_READY`, `INDEXER_INCOMPATIBLE`, `INDEXER_NETWORK_MISMATCH`, `HISTORY_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, `CHAIN_IDENTITY_UNAVAILABLE`, `BUSY` |
+| 503 | `INDEXER_NOT_CONFIGURED`, `INDEXER_NOT_READY`, `INDEXER_INCOMPATIBLE`, `INDEXER_NETWORK_MISMATCH`, `HISTORY_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, `CHAIN_IDENTITY_UNAVAILABLE`, `ECONOMICS_NODE_UPGRADE_REQUIRED`, `BUSY` |
 
 Public routing is the existing bundled/external Nginx `/api/` route. The local
 `/indexer` route exists only on the private socket relay; no host/public indexer

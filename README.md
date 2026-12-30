@@ -7,6 +7,12 @@ USDB 区块浏览器与公共 RPC 接入服务。包含 Blockscout 集成、USDB
 本工程从 `buckyos/usdb` 的 `0b946e03c71f70e6dfe0bb1bc44d9e6b3ce803ec` 迁出，来源路径记录在
 [MIGRATION.json](MIGRATION.json)。新版本使用本仓库的 `vX.Y.Z`，不要求创建节点 `rN` 或更新节点 release lock。
 
+## 新版客户端设计 · M0
+
+[产品设计与评审](docs/client/README.md)覆盖公开网站和独立 BuckyOS App 共用的浏览体验。
+在本地用浏览器打开[交互原型](docs/client/prototype/index.html)即可离线体验模拟数据。
+当前发布仍使用现有 Blockscout 前端，M0 不改变安装和部署流程。
+
 ## 使用
 
 用户和运维人员从 [Explorer handbook](docs/handbook/README.md) 开始，覆盖安装、局域网/公网接入、

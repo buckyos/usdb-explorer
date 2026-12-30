@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 240" fill="none">
+  <defs>
+    <pattern id="mesh" width="104" height="52" patternUnits="userSpaceOnUse" x="2" y="4">
+      <path d="M0 0 104 52M0 52 104 0" stroke="#9fb7ff" stroke-width=".85"/>
+    </pattern>
+    <linearGradient id="top" x2="1" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#d2dfff"/>
+    </linearGradient>
+    <linearGradient id="left" x2="1" y2="1">
+      <stop stop-color="#97b3ff"/><stop offset="1" stop-color="#7186ea"/>
+    </linearGradient>
+    <linearGradient id="right" x2=".8" y2="1">
+      <stop stop-color="#718af1"/><stop offset="1" stop-color="#4457ba"/>
+    </linearGradient>
+    <g id="cube" stroke-linejoin="round" stroke="#6981de">
+      <path d="M0-34 68 0 0 34-68 0Z" fill="url(#top)"/>
+      <path d="M-68 0 0 34V103L-68 69Z" fill="url(#left)"/>
+      <path d="M68 0 0 34V103L68 69Z" fill="url(#right)"/>
+      <path d="M-68 51 0 85 68 51M0 85v18" stroke="#c8d7ff"/>
+      <path d="m-57 62 10 5m6 3 5 2.5" stroke="#edf6ff" stroke-width="3" stroke-linecap="round"/>
+      <ellipse cx="56" cy="65" rx="2.8" ry="3.7" fill="#9ffff1" stroke="none"/>
+      <path d="M0-18 36 0 0 18-36 0Z" fill="#b2c5ff"/>
+      <path d="M0-10 20 0 0 10-20 0Z" fill="white"/>
+    </g>
+  </defs>
+  <path fill="url(#mesh)" opacity=".55" d="M4 144 265 14 418 90V202L337 240H120L4 182Z"/>
+  <path d="m6 36 406 203M58 236 412 59M66 80 213 6l179 89M20 196l355-177" stroke="#9eb9ff" stroke-dasharray="3 5"/>
+  <path d="M42 113 206 195 366 115M75 196l291-145" stroke="#7295f8" stroke-width="2"/>
+  <g fill="#7696fa" stroke="white" stroke-width="2">
+    <circle cx="42" cy="113" r="5"/><circle cx="75" cy="196" r="5"/><circle cx="366" cy="51" r="5"/>
+    <circle cx="366" cy="115" r="5"/><circle cx="291" cy="153" r="4"/><circle cx="142" cy="163" r="4"/>
+  </g>
+  <path d="m208 125 96 48-96 48-96-48z" fill="#728ffc" opacity=".14"/>
+  <path d="m208 125 86 43-86 43-86-43z" fill="#becfff" stroke="#8ba7f7"/>
+  <use href="#cube" transform="translate(316 65) scale(.49)"/>
+  <use href="#cube" transform="translate(208 69) scale(1.16)"/>
+  <use href="#cube" transform="translate(93 128) scale(.49)"/>
+</svg>

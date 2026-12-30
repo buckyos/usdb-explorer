@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>USDB Explorer · M0 交互原型</title>
+  <link rel="icon" href="../../../frontend/overlay/public/assets/usdb/logo.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="sample.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#/" aria-label="USDB Explorer 首页">
+        <img src="../../../frontend/overlay/public/assets/usdb/logo.png" alt="" width="34" height="34">USDB Explorer
+      </a>
+      <nav aria-label="主导航"></nav>
+      <button class="network" data-action="network" aria-haspopup="dialog">USDB 测试网</button>
+    </div>
+  </header>
+  <div class="wrap">
+    <aside aria-label="原型评审">
+      <span class="demo">M0 · 模拟数据</span>
+      <label><span>入口</span>
+        <select aria-label="入口" id="mode">
+          <option value="web">公开网站</option>
+          <option value="app">BuckyOS App</option>
+        </select>
+      </label>
+      <label><span>场景</span>
+        <select aria-label="场景" id="scenario">
+          <option value="ready">正常浏览</option>
+          <option value="lag">索引落后</option>
+          <option value="conflict">同高哈希冲突</option>
+          <option value="partial">矿工证不可用</option>
+          <option value="offline">数据源失联</option>
+          <option value="mismatch">网络身份不符</option>
+          <option value="expired" hidden disabled>会话过期</option>
+        </select>
+      </label>
+    </aside>
+    <main id="content" tabindex="-1"></main>
+    <footer><span id="source"></span><span>仅供交互评审 · 未连接真实网络</span></footer>
+  </div>
+  <dialog aria-labelledby="network-title">
+    <div class="section"><h2 id="network-title">网络与数据源</h2><button data-action="close" aria-label="关闭">关闭</button></div>
+    <div id="settings"></div>
+  </dialog>
+  <noscript>交互原型需要启用 JavaScript。</noscript>
+</body>
+</html>

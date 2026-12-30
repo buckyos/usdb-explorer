@@ -1,0 +1,165 @@
+* { box-sizing: border-box }
+:root {
+  --ink: #192745; --muted: #526583; --accent: #4055cf; --edge: #dfe6f2;
+  --good: #00745e; --tint: #eef2ff; --paper: #f5f7fc;
+  color: var(--ink); background: var(--paper); font: 14px/1.55 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+body, h1, h2, p, dl, dd { margin: 0 }
+a, button, select { color: var(--accent); text-decoration: none; cursor: pointer }
+a:hover, button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px }
+button, input, select { font: inherit; border: 0; background: transparent; padding: 0 }
+button, a, .eyebrow, .pill, article div, h2, .network {
+  display: inline-flex; align-items: center; gap: 7px;
+}
+button { min-height: 34px }
+select { color: var(--ink); border-radius: 8px; min-height: 32px; padding: 0 6px; background: white; border: 1px solid var(--edge) }
+:focus-visible { outline: 3px solid #6884e6; outline-offset: 2px }
+main:focus { outline: 0 }
+svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.wrap { width: min(1140px, 92%); margin: auto }
+header { background: white; border-bottom: 1px solid var(--edge) }
+.bar, nav, aside, .examples, .section, .row, .warning, .choice, footer { display: flex; align-items: center }
+.bar { min-height: 76px; gap: 4% }
+.brand { color: var(--ink); font-size: 23px; letter-spacing: -.8px; font-weight: 760; gap: 10px }
+nav { gap: 4px }
+nav a { color: var(--muted); padding: 10px 14px; border-radius: 10px; font-weight: 500 }
+nav a[aria-current] { color: var(--accent); background: var(--tint) }
+.network { color: var(--ink); margin-left: auto; border: 1px solid var(--edge); border-radius: 10px; padding: 6px 12px }
+.network b, .pill::before { background: var(--good); border-radius: 50%; width: 7px; height: 7px; content: "" }
+.network b.paused { background: #ab2c43 }
+aside { gap: 16px; min-height: 62px; font-size: 13px; color: var(--muted) }
+aside label { display: flex; align-items: center; gap: 8px }
+.demo { margin-right: auto; font-weight: 600 }
+.hero, .panel, .notice, article, dialog { border: 1px solid var(--edge); border-radius: 18px; background: white }
+.hero { position: relative; isolation: isolate; overflow: hidden; border-color: #d3dfff; padding: 28px 36px 22px;
+  background: linear-gradient(110deg, #edf1ff, #e6edff 54%, #dbe6ff) }
+.hero img { position: absolute; z-index: -1; height: 104%; width: 38%; right: 1%; top: -2% }
+.hero-content { max-width: 63% }
+.eyebrow { color: #415e96; font-size: 13px; font-weight: 530; gap: 10px }
+i { width: 3px; height: 3px; background: #758dbd; border-radius: 50% }
+h1 { font-size: 34px; line-height: 1.32; margin: 10px 0 21px; letter-spacing: -.7px }
+form { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 17px; background: white; border: 1px solid #d0dcf7; border-radius: 13px; box-shadow: 0 4px 10px #486cbd0b }
+form:focus-within { border-color: var(--accent) }
+form svg { color: var(--muted); width: 20px; height: 20px }
+input { flex: 1; min-width: 0; color: var(--ink); font-size: 15px }
+input::placeholder { color: #677894 }
+.primary, .notice button:first-of-type { background: var(--accent); font-weight: 550; color: white; border-radius: 9px; padding: 10px 24px }
+.examples { gap: 17px; margin-top: 8px; color: var(--muted); font-size: 13px }
+#feedback:not(:empty) { margin: 8px 0; color: #ab2c43 }
+.metrics, .columns { display: grid; gap: 18px; margin-top: 18px }
+.metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+article { padding: 18px 24px; border-radius: 15px }
+article div { color: var(--muted); gap: 9px }
+article svg, h2 svg { color: var(--accent); width: 20px; height: 20px }
+strong { display: block; line-height: 1.3; font-size: 28px; margin: 4px 0 }
+small { display: block; font-size: 13px; color: var(--muted) }
+.pill { color: var(--good); font-weight: 550; font-size: 13px }
+.pill::before { background: currentColor }
+.columns { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.panel { padding: 0 24px 6px }
+main > .panel + .panel, main > p { margin-top: 18px }
+.section, .row, .choice, .warning, footer { justify-content: space-between; gap: 12px }
+.section { min-height: 62px; font-size: 13px }
+h2 { font-size: 17px; gap: 9px }
+.row, dl div { min-height: 74px; border-top: 1px solid #ebeff7; padding: 12px 0 }
+.row div { font-weight: 550; min-width: 0; overflow-wrap: anywhere }
+.row div:last-child { text-align: right; margin-left: auto }
+.row small { font-weight: 400; margin-top: 3px }
+.row small a { color: var(--muted) }
+.symbol { width: 38px; height: 38px; flex: none; background: var(--tint); color: var(--accent); border-radius: 11px; display: grid; place-items: center }
+.symbol.tx { color: #087a79; background: #e5f7f6 }
+.symbol svg { width: 21px; height: 21px }
+footer, p, .empty { color: var(--muted) }
+footer { font-size: 13px; padding: 24px 0 }
+.sub h1, .notice h1 { font-size: 26px }
+dl div { display: grid; grid-template-columns: minmax(120px, 18%) 1fr; gap: 8px; align-items: center; min-height: 58px }
+dt { color: var(--muted) }
+dd { overflow-wrap: anywhere; user-select: all }
+.empty, .notice { text-align: center; padding: 38px 16px }
+.notice button, .notice a { margin: 20px 8px 0 }
+.warning, .warn { color: #91550a }
+.warning { padding: 10px 20px; border-radius: 12px; border: 1px solid #f5dfb7; background: #fff6e7; margin-bottom: 16px }
+.warning button { flex: none }
+dialog { color: var(--ink); padding: 0 24px 24px; width: min(490px, 94%) }
+dialog::backdrop { background: #121f4755 }
+.choice { background: var(--tint); width: 100%; padding: 12px; margin-bottom: 10px; border-radius: 10px; font-weight: 550 }
+.choice:disabled { background: var(--paper); color: var(--muted); cursor: default }
+dialog p { margin-top: 14px }
+@media (max-width: 1050px) {
+  nav a { padding-inline: 9px }
+  .bar { gap: 2% }
+  .panel { padding-inline: 16px }
+  .columns .row { gap: 9px }
+  .row small { font-size: 12px }
+  .hero { padding-inline: 26px }
+}
+@media (max-width: 920px) {
+  .brand { font-size: 20px }
+  .bar { flex-wrap: wrap; padding-block: 12px 8px; gap: 8px }
+  nav { order: 3; width: 100%; gap: 0; justify-content: space-between }
+  nav a { padding: 7px 12px }
+  .columns { grid-template-columns: minmax(0, 1fr) }
+  article { padding: 14px }
+  strong { font-size: 24px }
+  .metrics { gap: 10px }
+  .hero img { width: 30% }
+  .hero-content { max-width: 76% }
+}
+@media (max-width: 690px) {
+  .hero img, aside label span { display: none }
+  .hero-content { max-width: none }
+  .hero { padding: 18px 16px 10px }
+  h1 { font-size: 26px; margin: 7px 0 12px }
+  aside { min-height: 50px; gap: 6px; font-size: 12px }
+  .primary { padding: 7px 13px }
+  form { padding: 5px 5px 5px 10px; gap: 6px }
+  input { font-size: 13px }
+  article { padding: 12px 8px }
+  article div, article small, article .pill { font-size: 12px; gap: 3px }
+  strong { font-size: 21px }
+  article svg { display: none }
+  .metrics, .columns { gap: 7px; margin-top: 10px }
+  nav a { padding: 6px 8px; font-size: 13px }
+  .row small a { display: inline }
+  .row div:last-child { max-width: 39% }
+  .row { font-size: 13px; gap: 8px }
+  footer { align-items: start; flex-direction: column; gap: 4px }
+  .network { padding: 5px 7px; font-size: 13px }
+  .brand img { width: 28px; height: 28px }
+  .brand { gap: 6px; font-size: 19px }
+  dl div { grid-template-columns: 1fr; gap: 4px }
+  .section { min-height: 54px }
+  h2 { font-size: 16px }
+  .examples { gap: 15px }
+}
+@media (max-width: 490px) {
+  .symbol { display: none }
+  .row div:last-child { max-width: 34% }
+  .row small { font-size: 11px }
+  .row small a { white-space: nowrap }
+  .metrics { grid-template-columns: 1fr 1fr }
+  article:last-child { grid-column: 1/-1; display: flex; align-items: center; justify-content: space-between }
+  article:last-child strong { margin: 0; font-size: 18px }
+  article { padding: 10px 12px }
+  nav a { padding-inline: 5px }
+  select { padding: 0 1px }
+  input::placeholder { font-size: 12px }
+}
+@media (max-width: 390px) {
+  .wrap { width: 95% }
+  aside { flex-wrap: wrap; gap: 4px }
+  .demo { font-size: 11px }
+  .brand { font-size: 17px }
+  nav a { font-size: 12px; padding-inline: 3px }
+  .hero { padding-inline: 10px }
+  .examples { gap: 11px }
+  .panel { padding-inline: 11px }
+  .row small { overflow-wrap: anywhere }
+  .row small a { white-space: normal }
+  .row div:last-child { flex-shrink: 0 }
+  article { padding: 10px 7px }
+  .network { font-size: 12px; gap: 4px; padding-inline: 5px }
+  .network svg { width: 14px }
+  form svg { display: none }
+}
