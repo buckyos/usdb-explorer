@@ -56,6 +56,7 @@ const messages: Record<string, string> = {
   BITCOIN_NETWORK_MISMATCH: "Bitcoin 网络或创世哈希不匹配，已停止展示。",
   BITCOIN_UNAVAILABLE: "Bitcoin 数据源暂时不可用，无法核对区块。",
   BITCOIN_DISABLED: "此来源尚未启用 Bitcoin 浏览，请选择支持此功能的数据源。",
+  BITCOIN_STATS_DISABLED: "此来源尚未提供 Bitcoin 网络统计，仍可浏览区块与交易。",
   BITCOIN_PRUNED: "此来源已裁剪该区块的历史数据。请切换到保留该高度的来源。",
   BITCOIN_TXINDEX_REQUIRED: "此来源的交易索引尚不可用。请从交易所在的 Bitcoin 区块打开交易。",
   BITCOIN_TX_NOT_FOUND: "未在指定范围找到这笔 Bitcoin 交易，请核对交易 ID 和所在区块。",

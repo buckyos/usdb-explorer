@@ -96,7 +96,7 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
         {app && directory.sources.some(item => item.origin.startsWith("http://")) &&
           <small className="warn">HTTP 来源未加密，仅适合可信内网。回环地址指向应用自身。</small>}
         {view && <p>当前链头 #{format(view.head)}　·　{view.indexed ? "已索引 #" + format(view.indexed) : "索引不可用"}</p>}
-        {view?.bitcoinAvailable && <small>当前来源已启用 Bitcoin 浏览接口 v1</small>}
+        {view?.bitcoinAvailable && <small>当前来源已启用 Bitcoin 浏览接口 v1{view.bitcoinStats && " · 网络统计"}</small>}
       </> : <small role="status">{failed ? "无法加载来源目录，请核对配置或重新登录。" : "正在读取来源目录…"}{failed && <button onClick={reload}>重试</button>}</small>}
       <details><summary>核对网络标识</summary>
         <Info rows={[["预期网络", identity.bundle_id], ["Chain ID", identity.chain_id],

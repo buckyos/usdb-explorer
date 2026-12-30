@@ -7,6 +7,7 @@ import {digest} from "./read-common"
 import {submitSearch} from "./navigation"
 import {anchorLink, blockLink, btcBlockLink, btcLink, btcTxLink, CopyValue, date, format, HistoryPager,
   Info, Panel, prefix, short} from "./shared"
+import {BitcoinStats, paidRate, Pending, StatsLink} from "./bitcoin-stats"
 import "./bitcoin.css"
 
 type Summary = Extract<CorePage, {kind: "overview"}>
@@ -98,6 +99,7 @@ function Dashboard({page, route, view, message}: {page: Summary, route: string, 
       </div>
       <SearchBar indexed={!!view.anchors}/>
     </section>
+    {view.bitcoinStats && <div className="btc-stats-entry"><StatsLink/></div>}
     {issue && <p role="status" className="warning">{message(issue)}</p>}
     <section aria-label="Bitcoin 数据范围" className="btc-stats">
       <div><small>BH 稳定高度</small><b>{view.stable ? "#" + format(view.stable) : "未知"}</b></div>
@@ -145,7 +147,8 @@ function SummaryPanel({page, view}: {page: Detail, view: Overview}) {
       <div><small>出块时间</small><b>{date(h.time)}</b></div>
       <div><small>{block ? "交易数" : "输出总额"}</small><b>{block ? num(h.count) : amount(page.amount)}</b></div>
       <div><small>{block ? "区块手续费" : "手续费"}</small>
-        <b>{!block && page.coinbase ? "不适用" : fee(page.fee)}</b></div>
+        <b>{!block && page.coinbase ? "不适用" : fee(page.fee)}</b>
+        {!block && page.fee !== undefined && <small>实际费率 ≈ {paidRate(page.fee, page.vsize)}</small>}</div>
       <div><small>重量 · 大小{!block && " · 虚拟大小"}</small>
         <b>{num(weight)} WU · {num(size)} B{!block && " · " + num(page.vsize) + " vB"}</b></div>
     </div>
@@ -187,6 +190,8 @@ function Transaction({tx}: {tx: Extract<Detail, {kind: "tx"}>}) {
 export function BitcoinBrowser({page, view, route, message}: {
   page: CorePage, view: Overview, route: string, message: (code: string) => string
 }) {
+  if (page.kind === "stats") return <BitcoinStats stats={page} source={view.auth.source}/>
+  if (page.kind === "pending") return <Pending id={page.id} stats={view.bitcoinStats}/>
   if (page.kind === "overview") return <Dashboard page={page} route={route} view={view} message={message}/>
   if (page.kind === "search") return <Panel label="选择 Bitcoin 查询类型">
     <p>区块哈希与交易 ID 都是 64 位十六进制。请选择要查询的记录。</p>

@@ -1,5 +1,6 @@
 """Explicit, read-only acceptance against an operator-selected Explorer. No node admin access."""
 
+from datetime import datetime
 import http.client
 import json
 import os
@@ -83,6 +84,28 @@ class LiveTrends(unittest.TestCase):
         self.assertEqual(latest["transactions"], len(report["transactions"]))
         self.assertEqual(latest["failed"], sum(tx["status"] == 0 for tx in report["transactions"]))
         self.assertEqual(int(latest["gas_used"]), sum(int(tx["gas_used"]) for tx in report["transactions"]))
+
+
+@unittest.skipUnless(ORIGIN, "requires a designated live Explorer")
+@unittest.skipUnless(os.getenv("EXPLORER_LIVE_BITCOIN_STATS") == "1", "requires Bitcoin statistics")
+class LiveBitcoinStats(unittest.TestCase):
+    def test_statistics(self):
+        # This is independent of USDB activity and txindex availability.
+        live = Live(ORIGIN)
+        head = live.head()
+        self.assertEqual(head.get("bitcoin_stats_version"), 1)
+        path = "/api/usdb/v1/bitcoin/stats"
+        stats = source.core_page("btc-stats", "", path, live.read(path), NETWORK)
+        tip = stats["tip"]
+        age = datetime.fromisoformat(stats["updated_at"]) - datetime.fromisoformat(head["updated_at"])
+        self.assertLessEqual(abs(age.total_seconds()), 120)
+        headers = source.core_page("btc-blocks", "", "/api/usdb/v1/bitcoin/blocks",
+                                   live.read("/api/usdb/v1/bitcoin/blocks"), NETWORK)
+        self.assertIn((tip["height"], tip["hash"]), [(row["height"], row["hash"]) for row in headers["items"]])
+        self.assertEqual(stats["mempool"]["status"], "ready")
+        self.assertIn("difficulty", stats["mining"])
+        self.assertIn("hashes_per_second", stats["mining"])
+        print("Available fee targets:", [item["target"] for item in stats["fees"] if "sat_kvb" in item])
 
 
 @unittest.skipUnless(ORIGIN, "requires a designated live Explorer")

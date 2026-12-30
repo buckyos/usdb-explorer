@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 var bitcoinMethods = map[string]bool{
 	"getblockchaininfo": true, "getblockhash": true, "getblockheader": true,
 	"getblock": true, "getrawtransaction": true, "getindexinfo": true, "getblockstats": true,
+	"getmempoolinfo": true, "estimatesmartfee": true, "getnetworkhashps": true,
 }
 
 func (c *bitcoinSource) call(ctx context.Context, method string, params []any, out any) error {
@@ -36,6 +38,7 @@ const bitcoinPage = 25
 type bitcoinBrowser struct {
 	*bitcoinSource
 	slots chan struct{}
+	stats bitcoinStatsCache
 	mu    sync.Mutex
 	// Only immutable fields are cached. Membership, tip and pruning are checked on every read.
 	body  *bitcoinBody
@@ -75,8 +78,8 @@ func parseBitcoin(resource string, u *url.URL) (bitcoinQuery, error) {
 		return q, invalid
 	}
 	switch q.kind {
-	case "status":
-		if resource != "status" || cursor != "" {
+	case "status", "stats":
+		if resource != q.kind || cursor != "" {
 			return q, invalid
 		}
 	case "blocks":
@@ -165,8 +168,9 @@ func (g *gateway) serveBitcoin(w http.ResponseWriter, r *http.Request, resource 
 
 type bitcoinInfo struct {
 	bitcoinTip
-	Pruned *bool   `json:"pruned"`
-	Oldest *uint32 `json:"pruneheight"`
+	Difficulty json.RawMessage `json:"difficulty"`
+	Pruned     *bool           `json:"pruned"`
+	Oldest     *uint32         `json:"pruneheight"`
 }
 
 func (b *bitcoinBrowser) indexStatus(ctx context.Context, height uint32) string {
@@ -207,6 +211,8 @@ func (b *bitcoinBrowser) read(ctx context.Context, q bitcoinQuery) (map[string]a
 		"tip": map[string]any{"height": info.Height, "hash": info.Hash}, "updated_at": time.Now().UTC().Format(time.RFC3339)}
 	var err error
 	switch q.kind {
+	case "stats":
+		return b.networkStats(ctx, &info, data)
 	case "status":
 		data["pruned"], data["prune_height"], data["txindex"] = *info.Pruned, info.Oldest, b.indexStatus(ctx, info.Height)
 	case "blocks":

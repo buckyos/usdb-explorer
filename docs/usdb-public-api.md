@@ -18,8 +18,15 @@ See [Faucet API](faucet-api.md) and [operator handbook](handbook/faucet.md).
 | `/passes/{inscription_id}` | optional `height`, `state` | Pass profile and inscription relations from one external state |
 | `/trends` | none | Up to 120 consecutive verified blocks, newest first, from the optional in-memory sampler |
 | `/blocks/{ref}/economics` | none | Validated economics report for a canonical USDB block |
+| `/bitcoin/status` | none | Bitcoin mainnet tip, pruning and transaction index status |
+| `/bitcoin/stats` | none | Pending transaction aggregates, confirmation fee estimates, difficulty and estimated network hash rate |
+| `/bitcoin/blocks` | optional `cursor` | Up to ten consecutive Bitcoin block headers |
+| `/bitcoin/block/{ref}` | optional `cursor` | Canonical Bitcoin block and up to 25 transaction IDs |
+| `/bitcoin/transactions/{txid}` | optional `block`, `cursor` | Confirmed transaction with paginated inputs and outputs |
 | `/bitcoin/blocks/{ref}` | optional `cursor` | Bitcoin block, USDB reference count, covered range and up to 25 canonical USDB blocks |
 | `/passes/{inscription_id}/history` | required `height,state`, optional `cursor` | Pinned lifecycle events ordered by descending BTC height and event ID |
+
+The [Bitcoin browser](client/bitcoin.md) advertises `overview.bitcoin_version=1`. Request `/bitcoin/stats` only when `overview.bitcoin_stats_version=1` is also present. Estimates have fixed targets of 2, 6 and 12 blocks. A missing rate means no estimate is available. Use the returned `blocks` for the actual horizon, and divide `sat_kvb` by 1,000 to display sat/vB. Mempool totals represent one node at the indicated sample time. The [response schema](client/bitcoin.schema.json) defines the public fields.
 
 The [optional anchor index](client/anchor-index.md) adds `overview.anchors` and the last two routes. A missing summary means the extension is disabled or unavailable on that gateway version. A configured Bitcoin Core supplies the optional mainnet tip and block headers. Without Core, search is limited to historically matched bindings. Missing evidence never means zero references. Bitcoin references use uint32 heights or 64 lowercase hex digits without a prefix. Follow `next_cursor` using the returned `bitcoin_hash`. Its coverage ends at the pinned USDB hash. Pass events require the original height and system state on every page. Check the returned snapshot and Bitcoin hash against the selected profile. Discard the page on `STATE_CHANGED`.
 

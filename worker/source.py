@@ -410,6 +410,8 @@ def overview(payload, network):
                   indexer=btc, updated_at=timestamp(payload.get("updated_at")))
     if type(payload.get("bitcoin_version")) is int and payload["bitcoin_version"] == 1:
         result["bitcoin_version"] = 1
+        if type(payload.get("bitcoin_stats_version")) is int and payload["bitcoin_stats_version"] == 1:
+            result["bitcoin_stats_version"] = 1
     if "anchors" in payload:
         try:
             result["anchors"] = anchor_summary(payload["anchors"], network, head)
@@ -744,6 +746,7 @@ class Source:
         self.head = None
         self.generation = 0
         self.bitcoin = False
+        self.bitcoin_stats = False
 
     def fetch(self, path):
         timeout = 13
@@ -768,6 +771,7 @@ class Source:
                     require(int(data["explorer"]["height"]) <= int(data["chain"]["height"]),
                             "RECHECK_HEAD", 503)
                 self.bitcoin = data.get("bitcoin_version") == 1
+                self.bitcoin_stats = data.get("bitcoin_stats_version") == 1
                 self.index = data["explorer"]
                 self.head = data["chain"]
                 self.expiry = time.monotonic() + 5
@@ -777,6 +781,8 @@ class Source:
             generation = self.generation
             if operation in CORE_OPS:
                 require(self.bitcoin, "BITCOIN_DISABLED", 503)
+                if operation == "btc-stats":
+                    require(self.bitcoin_stats, "BITCOIN_STATS_DISABLED", 503)
             elif operation not in ("economics", "pass", "passes", "history", "bitcoin", "trends"):
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
@@ -824,7 +830,8 @@ class Source:
         # A newer identity failure or fork must invalidate concurrent reads.
         require(self.generation == generation or (self.expiry > time.monotonic() and self.index == index
                                                   and (operation != "trends" or self.head == head)
-                                                  and (operation not in CORE_OPS or self.bitcoin)),
+                                                  and (operation not in CORE_OPS or self.bitcoin)
+                                                  and (operation != "btc-stats" or self.bitcoin_stats)),
                 "RECHECK_HEAD", 503)
         return result
 
@@ -1013,7 +1020,8 @@ def event_page(data, pass_id, path, network):
 
 
 # Independent of the USDB reverse index. Only the fixed read projections below may be requested.
-CORE_OPS = {"btc-status": "status", "btc-blocks": "blocks", "btc-block": "block", "btc-tx": "transactions"}
+CORE_OPS = {"btc-status": "status", "btc-stats": "stats", "btc-blocks": "blocks",
+            "btc-block": "block", "btc-tx": "transactions"}
 BTC_GENESIS = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
 MAX_SATS = 21000000 * 100000000
 
@@ -1117,6 +1125,41 @@ def core_tx(data, result, ref, offset):
     return max(ni, no)
 
 
+def core_stats(data, result):
+    require(type(data.get("bitcoin_stats_version")) is int and data["bitcoin_stats_version"] == 1,
+            "UNSUPPORTED_VERSION")
+    pool, fees, mining = (data.get(key) for key in ("mempool", "fees", "mining"))
+    require(type(pool) is dict and pool.get("status") in ("ready", "loading", "unavailable"))
+    projected = dict(status=pool["status"])
+    if pool["status"] == "ready":
+        count, size = uint32(pool.get("transactions")), pool.get("vbytes")
+        require(type(size) is int and count <= size < 2**53)
+        total = sats(pool.get("total_fee_sats"))
+        require(count or (not size and total == "0"))
+        projected.update(transactions=count, vbytes=size, total_fee_sats=total,
+                         min_sat_kvb=sats(pool.get("min_sat_kvb")))
+    else:
+        require(not {"transactions", "vbytes", "total_fee_sats", "min_sat_kvb"}.intersection(pool))
+    require(type(fees) is list and len(fees) == 3)
+    estimates = []
+    for target, fee in zip((2, 6, 12), fees):
+        require(type(fee) is dict and uint32(fee.get("target")) == target)
+        item = dict(target=target)
+        if "sat_kvb" in fee or "blocks" in fee:
+            blocks = uint32(fee.get("blocks"))
+            require(2 <= blocks <= 1008)
+            item.update(blocks=blocks, sat_kvb=sats(fee.get("sat_kvb")))
+        estimates.append(item)
+    window = min(result["tip"]["height"], 120)
+    require(type(mining) is dict and uint32(mining.get("window")) == window)
+    stats = dict(window=window)
+    if "difficulty" in mining:
+        stats["difficulty"] = identifier(mining["difficulty"], re.compile(r"[1-9][0-9]{0,31}(?:\.[0-9]{1,3})?"))
+    if "hashes_per_second" in mining:
+        stats["hashes_per_second"] = identifier(mining["hashes_per_second"], re.compile(r"[1-9][0-9]{0,31}"))
+    result.update(bitcoin_stats_version=1, mempool=projected, fees=estimates, mining=stats)
+
+
 def core_page(op, ref, path, data, network):
     require(data.get("schema_version") == SCHEMA and type(data.get("bitcoin_version")) is int and
             data["bitcoin_version"] == 1, "UNSUPPORTED_VERSION")
@@ -1131,7 +1174,9 @@ def core_page(op, ref, path, data, network):
     cursor = query.get("cursor")
     offset = int(cursor.split(".")[-1]) if cursor else 0
     following = None
-    if op == "btc-status":
+    if op == "btc-stats":
+        core_stats(data, result)
+    elif op == "btc-status":
         pruned, oldest, index = data.get("pruned"), data.get("prune_height"), data.get("txindex")
         require(type(pruned) is bool and (uint32(oldest) <= tip["height"] if pruned else oldest is None))
         require(index in ("ready", "disabled", "syncing", "unavailable"))

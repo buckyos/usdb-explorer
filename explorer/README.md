@@ -453,7 +453,7 @@ python3 explorer/package_release.py --version 0.2.0 \
 
 ## 可选 Bitcoin 浏览接口
 
-[Bitcoin v1 配置、契约与回退](../docs/client/bitcoin.md)说明如何接入独立的 Bitcoin Core，读取主网状态、最近区块、区块详情和已确认交易。`bitcoin.enabled` 默认关闭，与 `anchors.enabled` 独立。已有锚点读取账号需另行授权新增方法。无需向客户端开放 Core RPC。
+[Bitcoin v1 配置、契约与回退](../docs/client/bitcoin.md)说明如何接入独立的 Bitcoin Core，读取主网状态、最近区块、区块详情和已确认交易。查看[费率、内存池和挖矿统计](../docs/client/bitcoin.md#网络统计)时，专用账号可另行授权 `getmempoolinfo`、`estimatesmartfee` 和 `getnetworkhashps`。`bitcoin.enabled` 默认关闭，与 `anchors.enabled` 独立。已有锚点读取账号需另行授权新增方法。无需向客户端开放 Core RPC。
 
 ## USDB 网络概览与矿工证
 

@@ -1,0 +1,22 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-bitcoin-stats",
+  "type": "added",
+  "scopes": ["gateway", "explorer", "documentation", "testing"],
+  "summary": "网站和 BuckyOS App 新增 Bitcoin 费率估算、节点内存池与挖矿统计",
+  "details": [
+    "支持 2、6、12 个区块的费率估算和本地手续费换算。可查看节点待确认交易规模、容量估算、难度调整进度与全网算力估计。",
+    "按来源声明的能力读取统计，保留采样时间与实际估算目标。数据缺失与空内存池分别展示。旧来源继续提供原有浏览功能。",
+    "待确认交易仅展示状态，确认后再固定区块和生成分享链接。Gateway 只读取固定汇总字段，沿用 Bitcoin 的访问限制。"
+  ],
+  "operator_actions": [
+    "更新 Gateway 和对应的网站或 App。启用 bitcoin.enabled 且需要完整统计时，为专用 Core 只读账号增加 getmempoolinfo、estimatesmartfee、getnetworkhashps 权限。按 docs/client/bitcoin.md 单独验收 bitcoin/stats。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

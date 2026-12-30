@@ -49,6 +49,7 @@ func btcFixture(t *testing.T) (*gateway, *coreFixture) {
 		env := map[string]any{"jsonrpc": "2.0", "id": 1, "result": data}
 		switch req.Method {
 		case "getblockchaininfo":
+			data["difficulty"] = json.Number("1.417205e14")
 			data["chain"], data["initialblockdownload"], data["pruned"] = "main", false, false
 			data["blocks"], data["headers"], data["bestblockhash"] = c.height, c.height, btcHash(c.height)
 		case "getblockhash":
@@ -82,6 +83,32 @@ func btcFixture(t *testing.T) (*gateway, *coreFixture) {
 			hash := strings.Trim(string(req.Params[0]), "\"")
 			n, _ := strconv.ParseUint(hash, 16, 32)
 			data["blockhash"], data["height"], data["txs"], data["totalfee"] = hash, n, 26, 1541
+		case "getmempoolinfo":
+			if len(req.Params) != 0 {
+				t.Error("unexpected pool arguments")
+			}
+			data["loaded"], data["size"], data["bytes"] = true, 9150, 3212345
+			data["total_fee"], data["mempoolminfee"] = json.Number("0.12345678"), json.Number("0.00000101")
+		case "getnetworkhashps":
+			if len(req.Params) != 2 || string(req.Params[0]) != strconv.Itoa(min(120, c.height)) ||
+				string(req.Params[1]) != strconv.Itoa(c.height) {
+				t.Error("unexpected mining range")
+			}
+			env["result"] = json.Number("1.25e21")
+		case "estimatesmartfee":
+			if len(req.Params) != 2 || string(req.Params[1]) != `"economical"` {
+				t.Error("unexpected estimation arguments")
+			}
+			switch string(req.Params[0]) {
+			case "2":
+				data["blocks"], data["feerate"] = 2, json.Number("0.00002456")
+			case "6":
+				data["blocks"], data["feerate"] = 5, json.Number("0.00001000")
+			case "12":
+				data["errors"] = []string{"private-upstream"}
+			default:
+				t.Error("unexpected fee target")
+			}
 		case "getindexinfo":
 			if len(req.Params) != 1 || string(req.Params[0]) != "\"txindex\"" {
 				t.Error("unfiltered index")
@@ -167,7 +194,8 @@ func TestBitcoinBrowserPolicy(t *testing.T) {
 	if !strings.Contains(getPublic(g, "overview").Body.String(), "\"bitcoin_version\":1") {
 		t.Fatal("missing discovery")
 	}
-	for _, path := range []string{"status?url=other", "status?", "status?cursor=a", "blocks?cursor=" + snap + ".12.0",
+	for _, path := range []string{"stats?target=2", "stats?cursor=1", "stats?block=" + snap,
+		"stats/", "status?url=other", "status?", "status?cursor=a", "blocks?cursor=" + snap + ".12.0",
 		"blocks?cursor=" + snap + ".12.20", "block/01", "block/4294967296", "block/1?cursor=" + snap + ".25",
 		"block/" + snap + "?cursor=" + stateID + ".25", "transactions/" + snap + "?cursor=" + snap + ".25",
 		"transactions/" + snap + "?block=" + snap + "&cursor=" + snap + "." + stateID + ".25", "transactions/" + snap + "?block=x",
@@ -421,7 +449,7 @@ func TestBitcoinWorkerContract(t *testing.T) {
 	block, id := btcHash(12), btcHash(200)
 	samples := map[string]any{}
 	for _, path := range []string{
-		"status", "blocks", "blocks?cursor=" + block + ".12.10",
+		"status", "stats", "blocks", "blocks?cursor=" + block + ".12.10",
 		"block/12", "block/" + block + "?cursor=" + block + ".25",
 		"transactions/" + id, "transactions/" + id + "?block=" + block + "&cursor=" + block + "." + id + ".25",
 	} {

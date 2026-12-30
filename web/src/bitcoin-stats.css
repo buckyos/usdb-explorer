@@ -1,0 +1,77 @@
+.btc-stats-entry { display: flex; justify-content: end; margin: 12px 4px -5px }
+.btc-stats-link { font-weight: 550; padding: 3px 0 }
+.btc-network-stats { display: grid; gap: 18px }
+.btc-network-stats .columns { margin: 0 }
+.btc-network-stats .panel { padding-bottom: 20px; min-width: 0 }
+.btc-network-stats .section { border-bottom: 1px solid #ebeff7; margin-bottom: 14px }
+.btc-network-stats .section > span { color: var(--muted) }
+.btc-network-stats .section svg { color: #ad5a0b }
+.btc-stats-head, .btc-backlog, .btc-period, .btc-estimate-size {
+  display: flex; align-items: center; gap: 12px;
+}
+.btc-stats-head {
+  justify-content: space-between; background: linear-gradient(110deg,#fff7ea,#fff1d8);
+  border: 1px solid #efdabe; border-radius: 18px; padding: 20px 26px;
+}
+.btc-stats-head .eyebrow { color: #8f510d }
+.btc-stats-head h1 { font-size: 26px; margin: 3px 0 0 }
+.btc-stats-head > div:last-child { text-align: right; overflow-wrap: anywhere; min-width: 0; max-width: 50% }
+.btc-stats-head a { font-weight: 600; margin-bottom: 3px }
+.btc-estimate-size { color: var(--muted); gap: 8px }
+.btc-estimate-size input {
+  border: 1px solid var(--edge); border-radius: 8px; max-width: 96px;
+  padding: 6px 10px; font-size: 15px; font-weight: 600; text-align: right;
+}
+.btc-estimates {
+  table-layout: fixed; border-collapse: collapse; width: 100%; margin: 12px 0 16px;
+  font-size: 14px; text-align: right; overflow-wrap: anywhere;
+}
+.btc-estimates th, .btc-estimates td { padding: 9px 0; border-bottom: 1px solid #ebeff7 }
+.btc-estimates th { font-weight: 500 }
+.btc-estimates thead { color: var(--muted); font-size: 13px }
+.btc-estimates th:first-child { text-align: left; width: 27% }
+.btc-estimates td { font-weight: 600 }
+.btc-estimates td:nth-child(2) { color: #985108 }
+.btc-estimates small { font-size: 12px }
+.btc-backlog { justify-content: space-between; margin: 3px 0 17px }
+.btc-backlog > div { min-width: 110px }
+.btc-backlog strong { font-size: 23px; margin-bottom: 0 }
+.btc-backlog svg { height: auto; max-width: 263px; flex: 1; min-width: 0; stroke: none }
+.btc-backlog b { color: #985108; font-size: 13px }
+.btc-pool-grid, .btc-mining { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px }
+.btc-pool-grid { background: var(--paper); border-radius: 12px; margin-bottom: 14px; padding: 14px }
+.btc-pool-grid b, .btc-mining b { display: block; font-size: 16px; margin-top: 3px; overflow-wrap: anywhere }
+.btc-mining { grid-template-columns: 1fr 1.25fr 1.65fr; gap: 24px }
+.btc-mining > div:not(:last-child) b { font-size: 20px }
+.btc-period { justify-content: space-between; flex-wrap: wrap; gap: 3px }
+.btc-mining progress {
+  appearance: none; background: #edf1fa; border-radius: 10px; height: 9px; border: 0;
+  margin: 10px 0 4px; width: 100%; overflow: hidden; accent-color: var(--accent);
+}
+.btc-mining progress::-webkit-progress-bar { background: #edf1fa }
+.btc-mining progress::-webkit-progress-value { background: var(--accent); border-radius: 10px }
+@media (max-width: 920px) {
+  .btc-mining { grid-template-columns: 1fr 1fr }
+  .btc-mining > div:last-child { grid-column: 1 / -1 }
+}
+@media (max-width: 690px) {
+  .btc-network-stats, .btc-network-stats .columns { gap: 12px; grid-template-columns: minmax(0, 1fr) }
+  .btc-stats-head { display: block; padding: 14px 16px }
+  .btc-stats-head h1 { font-size: 22px }
+  .btc-stats-head > div:last-child { text-align: left; max-width: none; margin-top: 8px }
+  .btc-stats-entry { justify-content: start; margin: 8px 3px -3px }
+  .btc-mining { gap: 12px }
+}
+@media (max-width: 490px) {
+  .btc-network-stats .section { gap: 5px; font-size: 12px }
+  .btc-network-stats h2 { font-size: 16px }
+  .btc-estimates, .btc-estimates thead { font-size: 12px }
+  .btc-estimates small { font-size: 11px }
+  .btc-pool-grid { padding: 10px; gap: 10px }
+  .btc-pool-grid b { font-size: 14px }
+  .btc-mining { grid-template-columns: minmax(0, 1fr) }
+  .btc-mining > div:not(:last-child) b { font-size: 17px }
+  .btc-backlog { flex-wrap: wrap; gap: 6px }
+  .btc-backlog > div { width: 100%; display: flex; justify-content: space-between; align-items: center }
+  .btc-backlog strong { font-size: 18px; margin: 0 }
+}

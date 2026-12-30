@@ -598,6 +598,7 @@ func (g *gateway) overview(ctx context.Context) (any, error) {
 	if g.bitcoin != nil {
 		// Discovery must not wait on Core or imply a healthy Bitcoin node.
 		result["bitcoin_version"] = 1
+		result["bitcoin_stats_version"] = 1
 	}
 	if g.anchors != nil {
 		s := g.anchors.snapshot()

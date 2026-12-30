@@ -44,6 +44,7 @@ function describe(route: string, page?: Page) {
     case "anchor": return {active: "bitcoin", label: "USDB 锚点", parent: bitcoin}
     case "btc": return {active: "bitcoin", label: "区块 " + suffix, parent: bitcoin}
     case "bitcoin": {
+      if (id === "stats") return {active: kind, parent: bitcoin, label: "网络统计"}
       const core = page?.core
       if (core?.kind === "tx") return {active: kind, group: bitcoin.label, label: "交易 " + short(core.id),
         parent: {path: "bitcoin/block/" + core.header.hash, label: "区块 #" + format(String(core.header.n))}}
@@ -68,6 +69,7 @@ function originKind(route: string) {
   if (route === "invalid") return undefined
   const path = route.split("?")[0]
   if (path.endsWith("/internal-transactions")) return "internal-transactions"
+  if (path === "bitcoin/stats") return path
   if (/^bitcoin\/(search|tx|block)\//.test(path)) return path.split("/").slice(0, 2).join("/")
   return path.split("/")[0]
 }

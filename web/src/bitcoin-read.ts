@@ -4,7 +4,7 @@ import type {Overview} from "./read"
 
 const genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
 const maxSats = 21000000n * 100000000n
-const steps = {status: "btc-status", blocks: "btc-blocks", block: "btc-block", transactions: "btc-tx"}
+const steps = {stats: "btc-stats", status: "btc-status", blocks: "btc-blocks", block: "btc-block", transactions: "btc-tx"}
 
 function uint(value: unknown, min = 0, max = 0xffffffff) {
   check(typeof value === "number" && Number.isInteger(value) && value >= min && value <= max)
@@ -119,6 +119,42 @@ async function overview(cursor: string, view: Overview, scope: ReadScope) {
     node: node.value, list, issue: node.issue ?? blocks.issue}
 }
 
+async function statistics(view: Overview, scope: ReadScope) {
+  check(view.bitcoinStats, "BITCOIN_STATS_DISABLED")
+  const {data, tip, updated} = await fetchCore("stats", view, scope)
+  check(data.bitcoin_stats_version === 1, "UNSUPPORTED_VERSION")
+  nextPage(data)
+  const pool = object(data.mempool), mining = object(data.mining)
+  const status = text(pool.status, /^(ready|loading|unavailable)$/)
+  let mempool
+  if (status === "ready") {
+    const count = uint(pool.transactions), size = uint(pool.vbytes, count, Number.MAX_SAFE_INTEGER)
+    const total = sats(pool.total_fee_sats), minimum = sats(pool.min_sat_kvb)
+    check(count || (size === 0 && total === "0"))
+    mempool = {count, size, total, minimum}
+  } else {
+    check(["transactions", "vbytes", "total_fee_sats", "min_sat_kvb"].every(key => !(key in pool)))
+  }
+  const targets = [2, 6, 12]
+  check(Array.isArray(data.fees) && data.fees.length === targets.length)
+  const fees = data.fees.map((item, i) => {
+    const row = object(item), target = targets[i]
+    check(row.target === target)
+    if (!("sat_kvb" in row || "blocks" in row)) return {target}
+    return {target, blocks: uint(row.blocks, 2, 1008), rate: sats(row.sat_kvb)}
+  })
+  const window = Math.min(tip.n, 120)
+  check(mining.window === window)
+  const difficulty = mining.difficulty === undefined ? undefined :
+    text(mining.difficulty, /^[1-9][0-9]{0,31}(?:\.[0-9]{1,3})?$/)
+  const hashes = mining.hashes_per_second === undefined ? undefined :
+    text(mining.hashes_per_second, /^[1-9][0-9]{0,31}$/)
+  // Compare server timestamps so a device clock does not change sample validity.
+  const skew = Date.parse(view.updated) - Date.parse(updated)
+  return {kind: "stats" as const, updated, tip, status, mempool, fees, window, difficulty, hashes,
+    stale: Math.abs(skew) > 120000}
+}
+
 function output(row: RecordData) {
   const address = row.address === undefined ? undefined :
     text(row.address, /^(?:[13][1-9A-HJ-NP-Za-km-z]{24,34}|bc1[0-9a-z]{8,87})$/)
@@ -163,6 +199,10 @@ export async function readBitcoin(path: string, page: string, view: Overview, sc
   check(!page || /^cursor=[0-9a-f.]{1,150}$/.test(page), "INVALID_QUERY")
   const cursor = page.slice(7)
   if (path === "bitcoin") return overview(cursor, view, scope)
+  if (path === "bitcoin/stats") {
+    check(!page, "INVALID_QUERY")
+    return statistics(view, scope)
+  }
   const [, kind, ref, block, ...extra] = path.split("/")
   check(ref && !extra.length && (kind === "tx" ? block === undefined || digest.test(block) : block === undefined),
     "INVALID_QUERY")
@@ -175,7 +215,14 @@ export async function readBitcoin(path: string, page: string, view: Overview, sc
   const offset = cursor ? Number(cursor.split(".").at(-1)) : 0
   if (cursor) check(digest.test(ref) && (kind === "block" || block) && cursor === pin + "." + offset &&
     offset > 0 && offset < 100000 && offset % 25 === 0, "INVALID_QUERY")
-  const {data, tip, updated} = await fetchCore(kind === "block" ? "block" : "transactions", view, scope, cursor, ref, block)
+  const result = await fetchCore(kind === "block" ? "block" : "transactions", view, scope, cursor, ref, block)
+    .catch(error => {
+      if (kind === "tx" && !block && error instanceof ReadError && error.message === "BITCOIN_UNCONFIRMED")
+        return null
+      throw error
+    })
+  if (!result) return {kind: "pending" as const, id: ref, updated: view.updated}
+  const {data, tip, updated} = result
   const h = header(data.header, tip, view)
   const size = uint(data.size, 1), weight = uint(data.weight, size, Math.min(4000000, size * 4))
   check(uint(data.offset) === offset)

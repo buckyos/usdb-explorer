@@ -151,7 +151,13 @@ def bitcoin_records():
                  [dict(index=i, type="pubkey", value_sats="1") for i in range(1, 25)])
     tx_path = base + "transactions/" + ids[1]
     return {
-        "/api/usdb/v1/overview": dict(HEAD, anchors=ANCHORS, bitcoin_version=1),
+        "/api/usdb/v1/overview": dict(HEAD, anchors=ANCHORS, bitcoin_version=1, bitcoin_stats_version=1),
+        base + "stats": dict(data, bitcoin_stats_version=1,
+            mempool=dict(status="ready", transactions=9150, vbytes=3212345,
+                         min_sat_kvb="101", total_fee_sats="12345678"),
+            fees=[dict(target=2, blocks=2, sat_kvb="2456"), dict(target=6, blocks=5, sat_kvb="1000"),
+                  dict(target=12)],
+            mining=dict(window=120, difficulty="141720500000000.75", hashes_per_second="1250000000000000000000")),
         base + "status": dict(data, pruned=True, prune_height=967000, txindex="disabled"),
         base + "blocks": dict(data, items=items[:10], next_cursor=checkpoint + "10"),
         base + "blocks?cursor=" + checkpoint + "10": dict(data, items=items[10:], next_cursor=checkpoint + "20"),

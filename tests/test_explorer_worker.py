@@ -102,6 +102,33 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(origin=value), self.assertRaisesRegex(source.Fault, "SOURCE_PORT"):
                 source_manager.endpoint(value, ZONE)
 
+    def test_bitcoin_stats_contract(self):
+        for params in ("?target=1", "?cursor=5", "?mode=conservative", "?block=" + BTC_HASH, "?"):
+            with self.assertRaisesRegex(source.Fault, "INVALID_QUERY"):
+                source.request_path(PREFIX + "btc-stats" + params)
+        for version in (None, True, 2, "1"):
+            result = source.overview(dict(HEAD, bitcoin_version=1, bitcoin_stats_version=version), NETWORK)
+            self.assertNotIn("bitcoin_stats_version", result)
+        self.assertNotIn("bitcoin_stats_version", source.overview(dict(HEAD, bitcoin_stats_version=1), NETWORK))
+        args = source.request_path(PREFIX + "btc-stats")
+        sample = bitcoin_records()[args[2]]
+        self.assertEqual(source.core_page(*args, sample, NETWORK), sample)
+        pool = sample["mempool"]
+        for change in (
+                dict(bitcoin_stats_version=True), dict(genesis=BTC_HASH), dict(next_cursor="25"),
+                dict(mempool=dict(pool, transactions=0)), dict(mempool=dict(pool, status="loading")),
+                dict(mempool=dict(pool, total_fee_sats="2100000000000001")),
+                dict(mempool=dict(pool, vbytes=2**53)), dict(mempool=dict(pool, min_sat_kvb=0)),
+                dict(mining=dict(window=120, difficulty="NaN")), dict(mining=dict(window=30)),
+                dict(mining=dict(window=120, hashes_per_second="1e30")),
+                dict(fees=sample["fees"][::-1]), dict(fees=sample["fees"][:2]),
+                dict(fees=[dict(target=2, blocks=2)] + sample["fees"][1:]),
+                dict(fees=[dict(target=2, blocks=2, sat_kvb="-1")] + sample["fees"][1:])):
+            with self.subTest(change=change), self.assertRaises(source.Fault):
+                source.core_page(*args, dict(sample, **change), NETWORK)
+        partial = dict(sample, mempool=dict(status="loading"), mining=dict(window=120))
+        self.assertEqual(source.core_page(*args, partial, NETWORK), partial)
+
     def test_bitcoin_browse_contract(self):
         for path in ("btc-block?ref=01", "btc-block?ref=1&cursor=" + BTC_HASH + ".25",
                      "btc-blocks?cursor=" + BTC_HASH + ".8.10", "btc-blocks?cursor=" + BTC_HASH + ".10.1",
@@ -780,6 +807,23 @@ class IntegrationTest(unittest.TestCase):
         self.verify.side_effect = [True, False]
         self.assertEqual(self.call("blocks"), (401, {"error": {"code": "LOGIN_REQUIRED", "retryable": False}}))
 
+    def test_stats_requires_explicit_discovery(self):
+        self.upstream.data[OVERVIEW] = dict(HEAD, bitcoin_version=1)
+        self.assertEqual(self.call("btc-stats")[1]["error"]["code"], "BITCOIN_STATS_DISABLED")
+        self.assertEqual([p for p, _ in self.upstream.seen], [OVERVIEW])
+        records = bitcoin_records()
+        path = "/api/usdb/v1/bitcoin/stats"
+        sample = records[path]
+        self.upstream.data.update(records)
+        self.upstream.data[path] = dict(sample, mempool=dict(sample["mempool"], txids=["PRIVATE"]),
+            mining=dict(sample["mining"], warnings="PRIVATE"), errors=["PRIVATE"])
+        self.assertEqual(self.call("overview")[1]["bitcoin_stats_version"], 1)
+        self.assertEqual(self.call("btc-stats"), (200, sample))
+        self.upstream.data[OVERVIEW] = dict(HEAD, bitcoin_version=1)
+        self.assertNotIn("bitcoin_stats_version", self.call("overview")[1])
+        self.assertEqual(self.call("btc-stats")[1]["error"]["code"], "BITCOIN_STATS_DISABLED")
+        self.assertEqual([p for p, _ in self.upstream.seen].count(path), 1)
+
     def test_independent_bitcoin_routes(self):
         # Never speculate against an old source or let it redirect the request.
         self.assertEqual(self.call("btc-status")[1]["error"]["code"], "BITCOIN_DISABLED")
@@ -1036,6 +1080,10 @@ main.main()
     def test_bitcoin_browser(self):
         self.browsers("bitcoin")
 
+    @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
+    def test_bitcoin_stats_browser(self):
+        self.browsers("stats")
+
     def browsers(self, scenario="browsing"):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as driver:
@@ -1116,9 +1164,12 @@ main.main()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 4 if mode == "app" else 3)
         if mode == "app":
             self.assertEqual([p for p in requests if p.startswith("/client/")][0], "/client/v1/session")
-        if scenario == "bitcoin":
+        if scenario in ("bitcoin", "stats"):
             with patch.dict(self.upstream.data, bitcoin_records()):
-                self.review_bitcoin(page, mode, requests)
+                if scenario == "stats":
+                    self.review_stats(page, mode, requests)
+                else:
+                    self.review_bitcoin(page, mode, requests)
             context.close()
             self.assertEqual(errors, [])
             return
@@ -2149,6 +2200,90 @@ main.main()
         page.get_by_text("刷新", exact=True).click()
         page.get_by_text("区块已不在规范链上", exact=False).wait_for()
         data[ECONOMICS] = report
+
+    def review_stats(self, page, mode, requests):
+        data = self.upstream.data
+        api = "/api/usdb/v1/bitcoin/"
+        sample = data[api + "stats"]
+        base = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/bitcoin"
+        endpoint = PREFIX + "btc-stats" if mode == "app" else api + "stats"
+        folder = os.environ.get("EXPLORER_SCREENSHOTS")
+        page.locator("nav").get_by_text("Bitcoin", exact=True).click()
+        link = page.locator(".btc-stats-link")
+        link.wait_for()
+        self.assertNotIn(endpoint, requests)
+        link.click()
+        page.get_by_text("全网算力估计 · 近 120 块").wait_for()
+        self.assertEqual(page.url, base + "/stats")
+        self.assertEqual(requests.count(endpoint), 1)
+        self.assertFalse(page.get_by_text("复制公开链接", exact=True).count())
+        main = page.locator("main")
+        for value in ("2.456 sat/vB", "344 sat", "按 5 块估算", "未知", "1.25 ZH/s", "9,150 笔",
+                      "3,212,345 vB", "0.101 sat/vB", "12,345,678 sat", "约 4 块", "141,720,500,000,000.75",
+                      "采样于 2026-12-30 01:02:03 UTC", "已确认链头 #967,967",
+                      f"还差 {2016 - 967967 % 2016:,} 块"):
+            self.assertIn(value, main.inner_text())
+        for width in (320, 538, 1280):
+            page.set_viewport_size({"width": width, "height": 900})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder:
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(Path(folder) / f"{mode}-stats-{width}.png"), full_page=True)
+        start = len(requests)
+        size = page.get_by_label("交易虚拟大小")
+        size.fill("1000001")
+        page.get_by_role("alert").wait_for()
+        self.assertNotIn("344 sat", main.inner_text())
+        size.fill("250")
+        page.get_by_text("614 sat", exact=True).wait_for()
+        self.assertEqual(requests[start:], [])
+
+        def refresh(expected):
+            self.app.tokens = 24
+            page.get_by_text("刷新", exact=True).click()
+            main.get_by_text(expected, exact=False).first.wait_for()
+
+        data[api + "stats"] = dict(sample, mempool=dict(status="loading"), mining=dict(window=120))
+        refresh("节点正在加载内存池")
+        self.assertNotIn("1.25 ZH/s", main.inner_text())
+        self.assertNotIn("9,150 笔", main.inner_text())
+        self.assertEqual(size.input_value(), "250")
+        data[api + "stats"] = dict(sample, mempool=dict(status="ready", transactions=0, vbytes=0,
+                                                       min_sat_kvb="0", total_fee_sats="0"))
+        refresh("约 0 块")
+        self.assertIn("0 sat/vB", main.inner_text())
+        data[api + "stats"] = dict(sample, updated_at="2026-12-29T01:02:03Z")
+        refresh("采样时间相差超过两分钟")
+        self.assertNotIn("2.456 sat/vB", main.inner_text())
+        data[api + "stats"] = dict(sample, fees=sample["fees"][::-1])
+        refresh("返回内容无法核对")
+        data[api + "stats"] = dict(sample, tip=dict(height=967967, hash="a"*64))
+        refresh("同一高度的区块哈希不一致")
+        data[api + "stats"] = sample
+        refresh("确认费率估算")
+        page.locator(".back").click()
+        page.get_by_text("最新区块", exact=True).wait_for()
+        pending = "e"*64
+        data[api + "transactions/" + pending] = (409, dict(error=dict(code="BITCOIN_UNCONFIRMED")))
+        page.goto(base + "/tx/" + pending)
+        page.get_by_text("Bitcoin 交易待确认").wait_for()
+        self.assertNotIn("次确认", main.inner_text())
+        self.assertFalse(page.locator(".btc-flow").count())
+        data[api + "transactions/" + pending] = dict(data[api + "transactions/" + TX[2:] + "?block=" + BTC_HASH],
+                                                     txid=pending, output_count=1, output_sats="100000026",
+                                                     outputs=[dict(index=0, value_sats="100000026", type="pubkey")])
+        del data[api + "transactions/" + pending]["next_cursor"]
+        refresh("实际费率 ≈ 0.501 sat/vB")
+        self.assertEqual(page.url, base + "/tx/" + pending + "/" + BTC_HASH)
+        self.assertNotIn("待确认", main.inner_text())
+        data[OVERVIEW] = dict(HEAD, bitcoin_version=1)
+        previous = requests.count(endpoint)
+        page.goto(base)
+        page.get_by_text("最新区块", exact=True).wait_for()
+        self.assertFalse(link.count())
+        page.goto(base + "/stats")
+        page.get_by_text("此来源尚未提供 Bitcoin 网络统计", exact=False).wait_for()
+        self.assertEqual(requests.count(endpoint), previous)
 
     def review_bitcoin(self, page, mode, requests):
         prefix = "#/" + NETWORK["bundle_id"] + "/"

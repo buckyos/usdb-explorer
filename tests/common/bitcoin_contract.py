@@ -19,10 +19,10 @@ def check(responses):
             validator.validate(sample)
     client = source.Source(POLICY)
     public = dict(responses)
-    public["/api/usdb/v1/overview"] = dict(HEAD, bitcoin_version=1, explorer={"status": "unavailable"})
+    public["/api/usdb/v1/overview"] = dict(HEAD, bitcoin_version=1, bitcoin_stats_version=1, explorer={"status": "unavailable"})
     client.fetch = public.__getitem__
     block, tx = f"{12:064x}", f"{200:064x}"
-    for request in ("btc-status", "btc-blocks", f"btc-blocks?cursor={block}.12.10", "btc-block?ref=12",
+    for request in ("btc-status", "btc-stats", "btc-blocks", f"btc-blocks?cursor={block}.12.10", "btc-block?ref=12",
                     f"btc-block?ref={block}&cursor={block}.25", f"btc-tx?ref={tx}",
                     f"btc-tx?ref={tx}&block={block}&cursor={block}.{tx}.25"):
         target = source.PREFIX + request
