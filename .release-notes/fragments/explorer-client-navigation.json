@@ -1,0 +1,24 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-client-navigation",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版网站和 BuckyOS 客户端支持区块与交易分页和地址活动查询",
+  "details": [
+    "支持按高度、哈希和地址查看详情，从区块进入块内交易，查看地址活动方向、交易结果与实际手续费。失败和待打包交易显示请求金额。",
+    "按列表类型核对续页参数，保留浏览器返回位置。非法续页和不可用的索引会显示错误。用户可以从第一页重新查询。",
+    "改动仅面向独立预览与私有开发包，现有 Blockscout 网站和安装器保持原有行为。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

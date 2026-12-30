@@ -9,7 +9,7 @@ body, h1, h2, p, dl, dd { margin: 0 }
 a, button { color: var(--accent); text-decoration: none; cursor: pointer }
 a:hover, button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px }
 button, input { font: inherit; border: 0; background: transparent; padding: 0 }
-button, a, .eyebrow, .pill, article div, h2, .network {
+button, a, .eyebrow, .pill, h2, .network {
   display: inline-flex; align-items: center; gap: 7px;
 }
 button { min-height: 34px }
@@ -28,26 +28,21 @@ nav a[aria-current] { color: var(--accent); background: var(--tint) }
 .network b, .pill::before { background: var(--good); border-radius: 50%; width: 7px; height: 7px; content: "" }
 .network b.paused { background: #ab2c43 }
 aside { gap: 16px; min-height: 62px; font-size: 13px; color: var(--muted) }
-.hero, .panel, .notice, article, dialog { border: 1px solid var(--edge); border-radius: 18px; background: white }
-.hero { position: relative; isolation: isolate; overflow: hidden; border-color: #d3dfff; padding: 28px 36px 22px;
+.hero, .panel, .notice, dialog { border: 1px solid var(--edge); border-radius: 18px; background: white }
+.hero { position: relative; isolation: isolate; overflow: hidden; border-color: #d3dfff; padding: 30px 36px;
   background: linear-gradient(110deg, #edf1ff, #e6edff 54%, #dbe6ff) }
 .hero img { position: absolute; z-index: -1; height: 104%; width: 38%; right: 1%; top: -2% }
 .hero-content { max-width: 63% }
 .eyebrow { color: #415e96; font-size: 13px; font-weight: 530; gap: 10px }
-i { width: 3px; height: 3px; background: #758dbd; border-radius: 50% }
-h1 { font-size: 34px; line-height: 1.32; margin: 10px 0 21px; letter-spacing: -.7px }
+h1 { font-size: 34px; line-height: 1.32; margin: 10px 0 16px; letter-spacing: -.7px }
 form { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 17px; background: white; border: 1px solid #d0dcf7; border-radius: 13px; box-shadow: 0 4px 10px #486cbd0b }
 form:focus-within { border-color: var(--accent) }
 form svg { color: var(--muted); width: 20px; height: 20px }
 input { flex: 1; min-width: 0; color: var(--ink); font-size: 15px }
 input::placeholder { color: #677894 }
 .primary, .notice button:first-of-type { background: var(--accent); font-weight: 550; color: white; border-radius: 9px; padding: 10px 24px }
-#feedback:not(:empty) { margin: 8px 0; color: #ab2c43 }
-.metrics, .columns { display: grid; gap: 18px; margin-top: 18px }
-.metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-article { padding: 18px 24px; border-radius: 15px }
-article div { color: var(--muted); gap: 9px }
-article svg, h2 svg { color: var(--accent); width: 20px; height: 20px }
+.columns { display: grid; gap: 18px; margin-top: 18px }
+h2 svg { color: var(--accent); width: 20px; height: 20px }
 strong { display: block; line-height: 1.3; font-size: 28px; margin: 4px 0 }
 small { display: block; font-size: 13px; color: var(--muted) }
 .pill { color: var(--good); font-weight: 550; font-size: 13px }
@@ -60,7 +55,7 @@ main > .panel + .panel, main > p { margin-top: 18px }
 h2 { font-size: 17px; gap: 9px }
 .row, dl div { min-height: 74px; border-top: 1px solid #ebeff7; padding: 12px 0 }
 .row div { font-weight: 550; min-width: 0; overflow-wrap: anywhere }
-.row div:last-child { text-align: right; margin-left: auto }
+.row div:last-child { text-align: right; margin-left: auto; max-width: 44% }
 .row small { font-weight: 400; margin-top: 3px }
 .row small a { color: var(--muted) }
 .symbol { width: 38px; height: 38px; flex: none; background: var(--tint); color: var(--accent); border-radius: 11px; display: grid; place-items: center }
@@ -68,15 +63,14 @@ h2 { font-size: 17px; gap: 9px }
 .symbol svg { width: 21px; height: 21px }
 footer, p, .empty { color: var(--muted) }
 footer { font-size: 13px; padding: 24px 0 }
-.sub h1, .notice h1 { font-size: 26px }
+.notice h1 { font-size: 26px }
 dl div { display: grid; grid-template-columns: minmax(120px, 18%) 1fr; gap: 8px; align-items: center; min-height: 58px }
 dt { color: var(--muted) }
 dd { overflow-wrap: anywhere; user-select: all }
 .empty, .notice { text-align: center; padding: 38px 16px }
 .notice button, .notice a { margin: 20px 8px 0 }
 .warning, .warn { color: #91550a }
-.warning { padding: 10px 20px; border-radius: 12px; border: 1px solid #f5dfb7; background: #fff6e7; margin-bottom: 16px }
-.warning button { flex: none }
+.warning { padding: 10px 20px; border-radius: 12px; border: 1px solid #f5dfb7; background: #fff6e7; margin: 12px 0 16px }
 dialog { color: var(--ink); padding: 0 24px 24px; width: min(490px, 94%) }
 dialog::backdrop { background: #121f4755 }
 .choice { background: var(--tint); width: 100%; padding: 12px; margin-bottom: 10px; border-radius: 10px; font-weight: 550 }
@@ -93,32 +87,27 @@ dialog p { margin-top: 14px }
 @media (max-width: 920px) {
   .brand { font-size: 20px }
   .bar { flex-wrap: wrap; padding-block: 12px 8px; gap: 8px }
-  nav { order: 3; width: 100%; gap: 0; justify-content: space-between }
+  nav { order: 3; width: 100%; gap: 12px; justify-content: start }
   nav a { padding: 7px 12px }
   .columns { grid-template-columns: minmax(0, 1fr) }
-  article { padding: 14px }
   strong { font-size: 24px }
-  .metrics { gap: 10px }
   .hero img { width: 30% }
   .hero-content { max-width: 76% }
 }
 @media (max-width: 690px) {
   .hero img { display: none }
   .hero-content { max-width: none }
-  .hero { padding: 18px 16px 10px }
-  h1 { font-size: 26px; margin: 7px 0 12px }
+  .hero { padding: 18px 16px }
+  h1 { font-size: 26px; margin: 7px 0 16px }
   aside { min-height: 50px; gap: 6px; font-size: 12px }
   .primary { padding: 7px 13px }
   form { padding: 5px 5px 5px 10px; gap: 6px }
   input { font-size: 13px }
-  article { padding: 12px 8px }
-  article div, article small, article .pill { font-size: 12px; gap: 3px }
   strong { font-size: 21px }
-  article svg { display: none }
-  .metrics, .columns { gap: 7px; margin-top: 10px }
+  .columns { gap: 7px; margin-top: 10px }
   nav a { padding: 6px 8px; font-size: 13px }
   .row small a { display: inline }
-  .row div:last-child { max-width: 39% }
+  .row div:last-child { max-width: 36% }
   .row { font-size: 13px; gap: 8px }
   footer { align-items: start; flex-direction: column; gap: 4px }
   .network { padding: 5px 7px; font-size: 13px }
@@ -130,13 +119,8 @@ dialog p { margin-top: 14px }
 }
 @media (max-width: 490px) {
   .symbol { display: none }
-  .row div:last-child { max-width: 34% }
   .row small { font-size: 11px }
   .row small a { white-space: nowrap }
-  .metrics { grid-template-columns: 1fr 1fr }
-  article:last-child { grid-column: 1/-1; display: flex; align-items: center; justify-content: space-between }
-  article:last-child strong { margin: 0; font-size: 18px }
-  article { padding: 10px 12px }
   nav a { padding-inline: 5px }
   input::placeholder { font-size: 12px }
 }
@@ -150,20 +134,60 @@ dialog p { margin-top: 14px }
   .row small { overflow-wrap: anywhere }
   .row small a { white-space: normal }
   .row div:last-child { flex-shrink: 0 }
-  article { padding: 10px 7px }
   .network { font-size: 12px; gap: 4px; padding-inline: 5px }
   .network svg { width: 14px }
   form svg { display: none }
 }
 aside button { margin-left: auto }
-.hero { padding-block: 38px }
-.row div:last-child { max-width: 44% }
 dd a, strong, footer span { max-width: 100%; overflow-wrap: anywhere }
-.warning { margin-top: 12px }
+/* Network panels share geometry. Bitcoin state is independent of the USDB head. */
+nav svg, .bitcoin h2 svg, .section a svg.lucide-bitcoin { color: #b4610e }
+.hero.bitcoin { background: linear-gradient(112deg,#fff7ea,#fff1d8); border-color: #efdabe }
+.hero.bitcoin .eyebrow { color: #8f510d }
+.hero .btc-mark { position: absolute; width: 148px; height: 148px; right: 13%; top: 15%; color: #bd670c;
+  stroke-width: 1.15; transform: rotate(12deg); background: #fffaf0; border-radius: 50%; padding: 18px }
+.hero p:not(:empty) { margin-top: 8px; font-size: 13px }
+.twins, .numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.twins { gap: 18px; margin-top: 18px }
+.twins .section { min-height: 54px }
+.numbers { padding-bottom: 12px; font-size: 13px; color: var(--muted) }
+.numbers strong { color: var(--ink); font-size: 24px; line-height: 1.24 }
+.numbers > div + div { border-left: 1px solid var(--edge); padding-left: 24px }
+.bridge, .bridge span, .pager, .neighbors, .copy-value, .anchor-path { display: flex; align-items: center; gap: 10px }
+.bridge { flex-wrap: wrap; margin: 16px 0; padding: 12px 20px; color: var(--muted); justify-content: space-between;
+  border: 1px solid var(--edge); background: #f9fbff; border-radius: 12px }
+.bridge svg { color: var(--accent) }
+.bridge + .columns { margin-top: 0 }
+.activity, .pager, .warning + .panel { margin-top: 16px }
+.pager { justify-content: center; gap: 24px }
+.copy-value { max-width: 100%; align-items: center; gap: 8px; user-select: text }
+.copy-value > span { min-width: 0; overflow-wrap: anywhere; user-select: all }
+.copy-value button { flex-shrink: 0; min-width: 28px; min-height: 30px; justify-content: center; gap: 3px; font-size: 12px }
+.copy-value svg { width: 15px }
+.neighbors { flex-wrap: wrap; color: var(--muted) }
+details { border-top: 1px solid var(--edge); padding: 10px 0; overflow-wrap: anywhere }
+summary { color: var(--accent); cursor: pointer; padding: 7px 0 }
+details > .copy-value { display: block; padding: 10px; max-height: 160px; overflow: auto; background: var(--paper); font-family: monospace }
+.anchor-path { justify-content: center; padding: 22px; gap: 7%; border-radius: 14px; background: linear-gradient(105deg,#fff4dd,#f2f5ff 65%); margin: 8px 0 18px }
+.anchor-path > div { min-width: 0; color: var(--accent); text-align: center }
+.anchor-path > div:first-child { color: #984d04 }
+.anchor-path svg { color: var(--muted); width: 28px; height: 28px }
+.anchor-path strong { font-size: 25px }
 @media (max-width: 920px) {
-  nav { justify-content: start; gap: 12px }
+  .twins { gap: 10px }
+  .numbers > div + div { padding-left: 12px }
+  .numbers strong { font-size: 20px }
+  .hero .btc-mark { right: 6%; width: 100px; height: 100px }
 }
 @media (max-width: 690px) {
-  .hero { padding-block: 20px }
-  .row div:last-child { max-width: 36% }
+  .hero .btc-mark { display: none }
+  .twins { grid-template-columns: minmax(0, 1fr); margin-top: 12px }
+  .twins .section { min-height: 44px }
+  .numbers { padding-bottom: 4px }
+  .bridge { font-size: 13px; padding: 10px 14px; gap: 6px }
+  .section { flex-wrap: wrap; gap: 4px; padding: 8px 0 }
+  .anchor-path { padding: 14px 8px; gap: 4%; font-size: 12px }
+  .anchor-path strong { font-size: 18px }
+  nav { justify-content: space-around; gap: 4px }
+  .neighbors { font-size: 12px }
 }

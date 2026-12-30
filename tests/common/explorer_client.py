@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "worker"))
@@ -22,7 +23,8 @@ INSTANCE = "usdbexplorer.alice.bns.did@alice"
 ORIGIN = "https://explorer.example.test"
 NETWORK = {k: v["const"] for k, v in json.loads(
     (ROOT / "docs/client/overview.schema.json").read_text())["properties"]["network"]["properties"].items()}
-POLICY = dict(owner="alice", zone=ZONE, zone_id="did:bns:alice", network=NETWORK, origin=ORIGIN)
+REGISTRY = json.loads((ROOT / "explorer/networks/usdb-testnet-v1.json").read_text())["btc_activation_registry_id"]
+POLICY = dict(owner="alice", zone=ZONE, zone_id="did:bns:alice", network=NETWORK, origin=ORIGIN, registry=REGISTRY)
 HASH = "0x" + "a" * 64
 TX = "0x" + "b" * 64
 ADDRESS = "0x" + "c" * 40
@@ -31,23 +33,53 @@ HEAD = dict(schema_version=source.SCHEMA, updated_at=TIME, network=NETWORK,
             chain=dict(hash=HASH, height="154516", timestamp="1798592523"),
             explorer=dict(status="ready", height="154516", hash=HASH),
             indexer=dict(status="ready", query_ready=True, consensus_ready=True,
-                         btc_height=967961, btc_stable_height=967951))
-BLOCK = dict(hash=HASH, height=154516, transactions_count=1, miner=dict(hash=ADDRESS), timestamp=TIME)
+                         btc_height=967959, btc_stable_height=967961))
+PARENT = "0x" + "3" * 64
+BLOCK = dict(hash=HASH, height=154516, transactions_count=1, miner=dict(hash=ADDRESS), timestamp=TIME,
+             parent_hash=PARENT, gas_used=21000, gas_limit=30000000)
 TRANSFER = {"hash": TX, "from": {"hash": ADDRESS}, "to": {"hash": "0x" + "e" * 40},
             "value": "1000000000000000001", "status": "ok", "block_number": 154516,
-            "fee": {"value": "21000000000000", "type": "actual"}, "timestamp": TIME}
+            "fee": {"value": "21000000000000", "type": "actual"}, "timestamp": TIME,
+            "gas_used": "21000", "nonce": 7, "position": 0, "raw_input": "0xaabb", "gas_limit": "23000"}
 ACCOUNT = {"hash": ADDRESS, "coin_balance": "9007199254740993000000000001", "metadata": "never-forward"}
+PASS = "f" * 64 + "i0"
+STATE = dict(btc_height=967957, snapshot_id="1" * 64, system_state_id="2" * 64, activation_registry_id=REGISTRY)
+BTC_HASH = "0" * 19 + "123456789" * 5
+REPORT = dict(schema_version="usdb-block-economics:v1", status="verified", block_number="154516",
+              block_hash=HASH, parent_hash=PARENT, selector=dict(STATE, pass_id=PASS, btc_anchor_age_blocks=2),
+              versions=dict(btcAnchorPolicyVersion=1),
+              amounts=dict(emission_atoms="1000000000000001", miner_emission_atoms="1000000000000001",
+                           fees_atoms="21000000000000", miner_fees_atoms="16800000000000", dao_fees_atoms="4200000000000"))
+ECONOMICS = "/api/usdb/v1/blocks/" + HASH + "/economics"
+HISTORY = "/api/usdb/v1/passes/" + PASS + "?height=967957&state=" + STATE["system_state_id"]
+PROFILE = {"schema_version": source.SCHEMA, "external_state": dict(STATE, stable_block_hash=BTC_HASH),
+           "pass": dict(pass_id=PASS, state="active", pass_kind="standard", effective_energy="966412839129010209",
+                        usdb_main=ADDRESS, owner_btc_addr="bc1qexample"),
+           "inscription": dict(inscription_id=PASS, resolved_height=967957, mint_block_height=964120,
+                               state="active", pass_kind="standard")}
+BLOCK_CURSOR = dict(block_number=154516, items_count=1)
+TX_CURSOR = dict(block_number=154516, index=0, items_count=1)
+ADDRESS_CURSOR = dict(TX_CURSOR, hash=TX, inserted_at=TIME, value=TRANSFER["value"], fee=TRANSFER["fee"]["value"])
 
 
 def records():
     return {
         "/api/usdb/v1/overview": HEAD,
-        "/api/v2/blocks?type=block": {"items": [BLOCK]},
-        "/api/v2/transactions?filter=validated": {"items": [TRANSFER]},
+        "/api/v2/blocks?type=block": {"items": [BLOCK], "next_page_params": BLOCK_CURSOR},
+        "/api/v2/blocks?type=block&" + urlencode(BLOCK_CURSOR): {"items": [dict(BLOCK, hash=PARENT, height=154515)]},
+        "/api/v2/transactions?filter=validated": {"items": [TRANSFER], "next_page_params": TX_CURSOR},
+        "/api/v2/transactions?filter=validated&" + urlencode(TX_CURSOR): {"items": []},
+        "/api/v2/blocks/" + HASH + "/transactions": {"items": [TRANSFER]},
+        "/api/v2/addresses/" + ADDRESS + "/transactions": {"items": [TRANSFER], "next_page_params": ADDRESS_CURSOR},
+        "/api/v2/addresses/" + ADDRESS + "/transactions?" + urlencode(ADDRESS_CURSOR): {
+            "items": [dict(TRANSFER, status=None, block_number=None, timestamp=None, fee=None)]},
         "/api/v2/transactions/" + TX: TRANSFER,
         "/api/v2/blocks/154516": BLOCK,
         "/api/v2/blocks/" + HASH: BLOCK,
         "/api/v2/addresses/" + ADDRESS: ACCOUNT,
+        ECONOMICS: dict(schema_version=source.SCHEMA, economics=REPORT),
+        HISTORY: PROFILE,
+        "/api/usdb/v1/passes/" + PASS: PROFILE,
     }
 
 
@@ -83,11 +115,14 @@ def local_tls(folder):
             if data == "redirect":
                 self.send_response(302)
                 self.send_header("Location", "https://127.0.0.1/private")
+            elif isinstance(data, tuple):
+                status, data = data
+                self.send_response(status)
             else:
                 self.send_response(200 if data else 404)
-            body = json.dumps(data).encode()
+            body = b"<html>Unavailable</html>" if data == "html" else json.dumps(data).encode()
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/html" if data == "html" else "application/json")
             self.send_header("Set-Cookie", "never-forward=yes")
             self.end_headers()
             self.wfile.write(body)

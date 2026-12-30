@@ -1,0 +1,24 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-bitcoin-anchor-view",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版客户端可按 USDB 区块核对 Bitcoin 锚点、历史矿工证和本块费用",
+  "details": [
+    "概览区分 USDB 链头、浏览器索引、BH 稳定高度和矿工证索引。按需查看出块时引用的 Bitcoin 状态，支持按铭文 ID 查询当前矿工证。",
+    "历史状态缺失或不匹配时撤下关联信息，不用当前状态补齐。区块退出规范链时撤下经济报告并提示按高度重新查询。",
+    "网站与 App 仍使用现有远端公开查询服务，未接入 Bitcoin 链头或反向索引。私有开发包需按目标 Zone 重新组装，真实网络和 OOD 验收待完成。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

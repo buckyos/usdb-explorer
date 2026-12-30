@@ -11,10 +11,12 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from urllib.parse import urlencode
 from unittest.mock import Mock, patch
 
 from common.explorer_client import (
     ADDRESS, BLOCK, HASH, HEAD, HOST, INSTANCE, NETWORK, POLICY, ROOT, TX, ZONE,
+    ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
     cookie, local_tls, running, source,
 )
 import main as worker
@@ -72,6 +74,35 @@ class PolicyTest(unittest.TestCase):
             reply.read.return_value = b'{"sys":[42],"result":true,"error":"failed"}'
             self.assertFalse(verifier("token", INSTANCE))
 
+    def test_paging_boundaries(self):
+        for path in ("blocks?items_count=1", "blocks?block_number=1&items_count=0",
+                     "transactions?block_number=1&items_count=1&index=0&filter=pending",
+                     "blocks?block_number=1&block_number=2&items_count=1",
+                     "address-transactions?address=" + ADDRESS + "&" + urlencode({**ADDRESS_CURSOR, "fee": -1}),
+                     "block-transactions?ref=123", "economics?ref=123", "pass?id=" + PASS + "&height=1",
+                     "pass?id=" + PASS + "&state=" + STATE["system_state_id"],
+                     "pass?id=" + PASS + "&height=967957&state=" + HASH):
+            with self.subTest(path=path), self.assertRaisesRegex(source.Fault, "INVALID_QUERY"):
+                source.request_path(PREFIX + path)
+        for operation in ("transactions", "block-transactions"):
+            ref = "ref=" + HASH + "&" if operation == "block-transactions" else ""
+            _, _, path = source.request_path(PREFIX + operation + "?" + ref + urlencode(TX_CURSOR))
+            self.assertTrue(path.endswith(urlencode(TX_CURSOR)))
+        self.assertEqual(source.cursor("address-transactions", ADDRESS_CURSOR)["value"], TRANSFER["value"])
+
+    def test_reject_bad_historical_evidence(self):
+        for changes in ({"block_hash": TX}, {"block_number": "0"}, {"status": "pending"},
+                        {"selector": dict(REPORT["selector"], activation_registry_id="0"*64)},
+                        {"amounts": dict(REPORT["amounts"], fees_atoms="0")}):
+            report = dict(schema_version=source.SCHEMA, economics={**REPORT, **changes})
+            with self.assertRaises(source.Fault):
+                source.economics(report, HASH, POLICY)
+        for field, value in (("system_state_id", "7"*64), ("activation_registry_id", "0"*64),
+                             ("btc_height", 967958), ("stable_block_hash", HASH)):
+            invalid = dict(PROFILE, external_state={**PROFILE["external_state"], field: value})
+            with self.assertRaises(source.Fault):
+                source.pass_detail(invalid, PASS, HISTORY, POLICY)
+
     def test_bad_data(self):
         with self.assertRaises(ValueError):
             source.parse('{"height":"0","height":"1"}')
@@ -83,6 +114,23 @@ class PolicyTest(unittest.TestCase):
                         {"explorer": {**HEAD["explorer"], "hash": TX}}):
             with self.assertRaises(source.Fault):
                 source.overview({**HEAD, **invalid}, NETWORK)
+
+    def test_empty_pending_failed_and_created(self):
+        pending = source.record("transaction", dict(TRANSFER, block_number=None, timestamp=None,
+                                                    status=None, fee={"type": "maximum", "value": "1"}))
+        self.assertIsNone(pending["fee"])
+        self.assertIsNone(pending["block_number"])
+        failed = source.record("transaction", dict(TRANSFER, status="error"))
+        self.assertEqual(failed["fee"], TRANSFER["fee"])
+        created = source.record("transaction", dict(TRANSFER, to=None, created_contract={"hash": ADDRESS}))
+        self.assertEqual(created["created_contract"]["hash"], ADDRESS)
+        self.assertIsNone(source.record("address", {"hash": ADDRESS})["coin_balance"])
+        self.assertEqual(source.record("address", {"hash": ADDRESS, "coin_balance": 0})["coin_balance"], "0")
+        with self.assertRaises(source.Fault):
+            source.record("transaction", dict(TRANSFER, block_number=None))
+        with self.assertRaises(source.Fault):
+            source.pass_detail(dict(PROFILE, inscription=dict(PROFILE["inscription"], state="consumed")),
+                               PASS, HISTORY, POLICY)
 
     def test_inflight_read_cannot_cross_identity_failure(self):
         client = source.Source(POLICY)
@@ -154,6 +202,47 @@ class IntegrationTest(unittest.TestCase):
         self.verify.side_effect = [True, False]
         self.assertEqual(self.call("blocks"), (401, {"error": {"code": "LOGIN_REQUIRED", "retryable": False}}))
 
+    def test_pinned_history_and_activity(self):
+        status, report = self.call("economics?ref=" + HASH)
+        self.assertEqual(status, 200)
+        self.assertEqual(report["economics"]["selector"], REPORT["selector"])
+        status, data = self.call("pass?id=" + PASS + "&" + HISTORY.split("?")[1])
+        self.assertEqual(status, 200)
+        self.assertEqual(data["external_state"]["stable_block_hash"], BTC_HASH)
+        self.assertEqual([path for path, _ in self.upstream.seen][-2:], [ECONOMICS, HISTORY])
+        status, body = self.call("address-transactions?address=" + ADDRESS + "&" + urlencode(ADDRESS_CURSOR))
+        self.assertEqual(status, 200)
+        self.assertIsNone(body["items"][0]["block_number"])
+        self.upstream.data["/api/v2/blocks/" + HASH + "/transactions"] = {
+            "items": [dict(TRANSFER, block_hash=TX)]}
+        self.assertEqual(self.call("block-transactions?ref=" + HASH)[0], 409)
+
+    def test_unavailable_and_replaced_history(self):
+        for status, code in ((409, "BLOCK_NOT_CANONICAL"), (503, "ECONOMICS_HISTORY_UNAVAILABLE"),
+                             (503, "ECONOMICS_REPLAY_LIMIT"), (503, "ECONOMICS_POLICY_UNSUPPORTED")):
+            self.upstream.data[ECONOMICS] = (status, {"error": {"code": code, "message": "private"}})
+            actual, data = self.call("economics?ref=" + HASH)
+            self.assertEqual((actual, data["error"]["code"]), (status, code))
+            self.assertNotIn("private", str(data))
+        self.upstream.data["/api/v2/blocks/0"] = dict(BLOCK, height=0)
+        self.assertEqual(self.call("block?ref=0")[0], 409)
+
+    def test_list_bindings_and_unsupported_data(self):
+        block = "/api/v2/blocks/" + HASH + "/transactions"
+        self.upstream.data[block] = {"items": [TRANSFER], "next_page_params": TX_CURSOR}
+        self.upstream.data[block + "?" + urlencode(TX_CURSOR)] = {"items": []}
+        for route in ("transactions", "block-transactions?ref=" + HASH):
+            status, page = self.call(route)
+            self.assertEqual(status, 200)
+            cursor = urlencode(page["next_page_params"])
+            self.assertEqual(cursor, urlencode(TX_CURSOR))
+            status, page = self.call(route + ("&" if "?" in route else "?") + cursor)
+            self.assertEqual((status, page), (200, {"items": [], "next_page_params": None}))
+        self.upstream.data[block] = {"items": [TRANSFER], "next_page_params": {**TX_CURSOR, "filter": "pending"}}
+        self.assertEqual(self.call("block-transactions?ref=" + HASH)[0], 502)
+        self.upstream.data["/api/v2/transactions/" + TX] = "html"
+        self.assertEqual(self.call("transaction?hash=" + TX)[0], 502)
+
     def test_denied_routes(self):
         for path in ("/rpc", "/api/faucet/v1/claims", "/policy.json", "/main.py", "/../policy.json",
                      "/client/v1/other/overview", "blocks?url=https://example.test", "address?address=bad"):
@@ -185,6 +274,7 @@ class IntegrationTest(unittest.TestCase):
                 archive.extractall(root, filter="data")
             policy = source.parse((root / "policy.json").read_bytes())
             self.assertEqual(policy["network"], NETWORK)
+            self.assertEqual(policy["registry"], POLICY["registry"])
             self.assertFalse(list(root.rglob("*.key")))
             for name in ("main.py", "source.py"):
                 self.assertEqual((root / name).read_bytes(), (ROOT / "worker" / name).read_bytes())
@@ -217,6 +307,7 @@ class IntegrationTest(unittest.TestCase):
         page = browser.new_page(viewport={"width": 538, "height": 346})
         page.set_default_timeout(5000)
         errors = []
+        requests = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         base = "https://" + HOST
         page.context.add_cookies([dict(name=worker.SESSION[:-1], value=self.cookie, url=base)])
@@ -229,6 +320,7 @@ class IntegrationTest(unittest.TestCase):
                 return
             self.assertTrue(request.url.startswith(base + "/"))
             path = request.url[len(base):]
+            requests.append(path)
             if mode == "app":
                 self.assertFalse(path.startswith("/api/"))
                 conn = http.client.HTTPConnection(*self.app.server_address, timeout=4)
@@ -241,14 +333,17 @@ class IntegrationTest(unittest.TestCase):
             elif path.startswith("/api/"):
                 self.assertNotIn("cookie", request.all_headers())
                 payload = self.upstream.data.get(path)
-                route.fulfill(status=200 if payload else 404, json=payload or {})
+                status, body = payload if isinstance(payload, tuple) else (200 if payload else 404, payload)
+                route.fulfill(status=status, json=body or {})
             else:
-                self.assertTrue(path.startswith("/assets/") or path == "/")
+                self.assertTrue(path.startswith("/preview/assets/") or path == "/preview/")
+                path = path.removeprefix("/preview")
                 route.fulfill(path=ROOT / "web/dist" / ("index.html" if path == "/" else path[1:]))
 
         page.route("**/*", proxy)
-        page.goto(base + "/")
+        page.goto(base + ("/" if mode == "app" else "/preview/"))
         page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
+        self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 3)
         self.assertNotIn("模拟", page.locator("body").inner_text())
         for width in (320, 390, 538, 960, 1280):
             page.set_viewport_size({"width": width, "height": 346 if width == 538 else 850})
@@ -260,6 +355,56 @@ class IntegrationTest(unittest.TestCase):
         page.get_by_text("交易详情", exact=True).wait_for()
         page.get_by_text(ADDRESS, exact=True).click()
         page.get_by_text("9,007,199,254.740993000000000001 USDB", exact=True).wait_for()
+        page.get_by_text("转出 · 执行成功", exact=True).wait_for()
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("转出 · 待打包", exact=True).wait_for()
+        page.get_by_text("上一页", exact=True).click()
+        page.get_by_text("转出 · 执行成功", exact=True).wait_for()
+        self.app.tokens = 24
+        page.locator("nav").get_by_text("区块", exact=True).click()
+        page.get_by_text("下一页", exact=True).click()
+        page.get_by_text("#154,515", exact=True).wait_for()
+        self.app.tokens = 24  # Separate navigation scenarios from the dedicated rate-limit test.
+        page.reload()
+        page.get_by_text("#154,515", exact=True).wait_for()
+        page.get_by_text("第一页", exact=True).click()
+        page.get_by_text("#154,516", exact=True).click()
+        page.get_by_text("块内交易", exact=True).wait_for()
+        self.assertFalse(any("economics" in path for path in requests))
+        self.app.tokens = 24
+        page.get_by_text("Bitcoin 锚点", exact=True).click()
+        page.get_by_text(BTC_HASH, exact=True).wait_for()
+        page.get_by_text("966,412,839,129,010,209", exact=True).wait_for()
+        self.assertEqual(sum("economics" in path for path in requests), 1)
+        self.assertIn("height=967957&state=" + STATE["system_state_id"], requests[-1])
+        for width in (1280, 538, 320):
+            page.set_viewport_size({"width": width, "height": 850})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder:
+                page.screenshot(path=str(Path(folder) / f"{mode}-anchor-{width}.png"), full_page=True)
+        self.upstream.data[HISTORY] = dict(PROFILE, external_state=dict(PROFILE["external_state"], snapshot_id="6"*64))
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("历史状态不匹配", exact=False).wait_for()
+        self.assertNotIn(BTC_HASH, page.locator("body").inner_text())
+        self.upstream.data[HISTORY] = (503, {"error": {"code": "HISTORY_UNAVAILABLE"}})
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("数据源未保留所选矿工证的历史状态", exact=False).wait_for()
+        page.get_by_text("本块发行与手续费", exact=True).wait_for()
+        self.assertNotIn(BTC_HASH, page.locator("body").inner_text())
+        self.upstream.data[HISTORY] = PROFILE
+        report = self.upstream.data[ECONOMICS]
+        self.upstream.data[ECONOMICS] = (409, {"error": {"code": "BLOCK_NOT_CANONICAL"}})
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text("区块已不在规范链上", exact=False).wait_for()
+        self.assertNotIn("本块发行与手续费", page.locator("body").inner_text())
+        self.upstream.data[ECONOMICS] = report
+        page.locator("nav").get_by_text("Bitcoin", exact=True).click()
+        page.locator("input").fill(PASS)
+        page.locator("input").press("Enter")
+        page.get_by_text("当前矿工证", exact=True).wait_for()
+        self.app.tokens = 24
+        self.review_edge_cases(page, requests)
+        self.app.tokens = 24
         if mode == "app":
             page.goto(f"https://desktop.{ZONE}/")
             frame = page.frame_locator("iframe")
@@ -279,6 +424,34 @@ class IntegrationTest(unittest.TestCase):
             self.verify.return_value = True
         page.close()
         self.assertEqual(errors, [])
+
+    def review_edge_cases(self, page, requests):
+        root = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/"
+        data = self.upstream.data
+        data["/api/v2/blocks/0"] = dict(BLOCK, hash=NETWORK["genesis_hash"], height=0, transactions_count=0)
+        start = len(requests)
+        page.goto(root + "block/0")
+        page.get_by_text("暂无交易", exact=True).wait_for()
+        page.goto(root + "anchor/0")
+        page.get_by_text("创世块不适用", exact=False).wait_for()
+        self.assertTrue(page.url.endswith("anchor/" + NETWORK["genesis_hash"]))
+        self.assertFalse(any("economics" in p or "transactions" in p for p in requests[start:]))
+        data["/api/v2/transactions/" + TX] = dict(TRANSFER, status="error")
+        page.goto(root + "transaction/" + TX)
+        page.get_by_text("执行失败", exact=True).wait_for()
+        page.get_by_text("请求金额", exact=True).wait_for()
+        page.get_by_text("0.000021 USDB", exact=True).wait_for()
+        data["/api/v2/transactions/" + TX] = TRANSFER
+        data["/api/usdb/v1/overview"] = dict(HEAD, indexer={"status": "unavailable"})
+        start = len(requests)
+        page.goto(root + "anchor/154516")
+        page.get_by_text("矿工证索引尚未就绪", exact=False).wait_for()
+        self.assertTrue(page.url.endswith("anchor/" + HASH))
+        self.assertFalse(any("/pass" in p for p in requests[start:]))
+        data["/api/usdb/v1/overview"] = HEAD
+        page.get_by_text("刷新", exact=True).click()
+        page.get_by_text(BTC_HASH, exact=True).wait_for()
+        self.assertTrue(any(HASH in p and "block" in p for p in requests[-3:]))
 
 
 if __name__ == "__main__":

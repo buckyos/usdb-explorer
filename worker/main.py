@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from source import Fault, Source, hostname, parse, require
+from source import PREFIX, Fault, Source, hostname, parse, require
 
 ROOT = Path(__file__).resolve().parent
 SESSION = "buckyos_session_token="
@@ -112,12 +112,15 @@ class App(BaseHTTPRequestHandler):
                 and self.header("Sec-Fetch-Site") in ("", "same-origin", "none"), "ORIGIN_DENIED", 403)
         require(app.allow(), "RATE_LIMITED", 429)
         expiry = self.session()
+        session = {"expires_at": expiry, "source": app.origin, "network": app.source.network["bundle_id"]}
         if self.path == "/client/v1/session":
-            return "application/json", json.dumps({"expires_at": expiry,
-                "source": app.origin, "network": app.source.network["bundle_id"]}).encode()
+            return "application/json", json.dumps(session).encode()
         data = app.source.read(self.path)
         # A slow remote read must not survive revocation of the App session.
         self.session()
+        if self.path == PREFIX + "overview":
+            # The overview is already authenticated, so each page can avoid a separate round trip.
+            data["client_session"] = session
         return "application/json", json.dumps(data, allow_nan=False).encode()
 
     def respond(self):

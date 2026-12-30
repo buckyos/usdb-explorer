@@ -12,7 +12,7 @@ export const identity = {
 
 export class ReadError extends Error {}
 type RecordData = Record<string, unknown>
-type Operation = "overview" | "blocks" | "transactions" | "block" | "transaction" | "address"
+type Operation = Listing | "pass" | "economics" | "overview" | "block" | "transaction" | "address"
 export const hash = /^0x[0-9a-f]{64}$/
 export const address = /^0x[0-9a-f]{40}$/i
 export const height = (s: string) => /^(0|[1-9]\d{0,19})$/.test(s) && BigInt(s) < 2n ** 64n
@@ -62,36 +62,93 @@ async function get(url: string, signal: AbortSignal) {
     throw new ReadError(typeof error?.error?.code === "string" ? error.error.code : "SOURCE_UNAVAILABLE")
   }
   check(response.headers.get("Content-Type")?.includes("application/json"))
-  const raw = await response.text()
+  const raw = await response.text().catch(() => { throw new ReadError("SOURCE_UNAVAILABLE") })
   check(raw.length <= 8 * 1024 * 1024)
   // Keep integer tokens lossless on browsers with JSON parse source context.
   // Reject unsafe numeric values on older engines instead of rounding an amount.
-  return object(JSON.parse(raw, (_key: string, value: unknown, context?: {source?: string}) => {
-    if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source) return context.source
-    return value
-  }))
+  try {
+    return object(JSON.parse(raw, (_key: string, value: unknown, context?: {source?: string}) => {
+      if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source) return context.source
+      return value
+    }))
+  } catch {
+    throw new ReadError("INVALID_RESPONSE")
+  }
 }
 
-export async function session(signal: AbortSignal) {
+function session(raw: unknown) {
   if (!app) return {source: location.origin, expires: 0}
-  const data = await get("/client/v1/session", signal)
+  const data = object(raw)
   check(data.network === identity.bundle_id && Number.isSafeInteger(data.expires_at), "NETWORK_MISMATCH")
   return {source: text(data.source, /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/), expires: Number(data.expires_at) * 1000}
 }
 
-function read(operation: Operation, signal: AbortSignal, id = "") {
-  const params = {block: "ref", transaction: "hash", address: "address"}
-  const ids = {block: height(id) || hash.test(id), transaction: hash.test(id), address: address.test(id)}
-  const detail = operation === "block" || operation === "transaction" || operation === "address"
-  if (detail) check(ids[operation], "INVALID_QUERY")
-  const query = detail ? "?" + params[operation] + "=" + id : ""
-  if (app) return get(`/client/v1/${identity.bundle_id}/${operation}${query}`, signal)
-  const paths = {
-    overview: "/api/usdb/v1/overview", blocks: "/api/v2/blocks?type=block",
-    transactions: "/api/v2/transactions?filter=validated", block: "/api/v2/blocks/" + id,
-    transaction: "/api/v2/transactions/" + id, address: "/api/v2/addresses/" + id,
+type Listing = "blocks" | "transactions" | "block-transactions" | "address-transactions"
+type Selection = {height: string, state: string}
+export const passId = (value: string) =>
+  /^[0-9a-f]{64}i(0|[1-9]\d{0,9})$/.test(value) && BigInt(value.slice(65)) < 2n ** 32n
+const digest = /^[0-9a-f]{64}$/
+const cursorFields: Record<Listing, string[]> = {
+  blocks: ["block_number", "items_count"],
+  transactions: ["block_number", "index", "items_count"],
+  "block-transactions": ["block_number", "index", "items_count"],
+  "address-transactions": ["block_number", "index", "items_count", "hash", "inserted_at", "value", "fee"],
+}
+
+function cursor(kind: Listing, input: unknown) {
+  const fields = object(input), keys = cursorFields[kind]
+  check(Object.keys(fields).length === keys.length)
+  const query = new URLSearchParams()
+  for (const key of keys) {
+    check(Object.hasOwn(fields, key))
+    const value = fields[key]
+    if (key === "hash") query.set(key, text(value, hash))
+    else if (key === "inserted_at") query.set(key, timestamp(text(value, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/)))
+    else if (kind === "address-transactions" && ["index", "block_number"].includes(key) &&
+      (value === null || value === "")) query.set(key, "")
+    else query.set(key, decimal(value, ["value", "fee"].includes(key) ? 256 : 64))
   }
-  return get(paths[operation], signal)
+  check(query.get("items_count") !== "0")
+  return query.toString()
+}
+
+function read(operation: Operation, signal: AbortSignal, id = "", page = "", pinned?: Selection) {
+  const paths = {
+    overview: "/api/usdb/v1/overview", blocks: "/api/v2/blocks",
+    transactions: "/api/v2/transactions", block: "/api/v2/blocks/" + id,
+    transaction: "/api/v2/transactions/" + id, address: "/api/v2/addresses/" + id,
+    "block-transactions": "/api/v2/blocks/" + id + "/transactions",
+    "address-transactions": "/api/v2/addresses/" + id + "/transactions",
+    economics: "/api/usdb/v1/blocks/" + id + "/economics", pass: "/api/usdb/v1/passes/" + id,
+  }
+  const params = new URLSearchParams()
+  if (["block", "block-transactions", "economics"].includes(operation)) {
+    check(hash.test(id) || (operation === "block" && height(id)), "INVALID_QUERY")
+    if (app) params.set("ref", id)
+  } else if (operation === "transaction") {
+    check(hash.test(id), "INVALID_QUERY")
+    if (app) params.set("hash", id)
+  } else if (operation === "address" || operation === "address-transactions") {
+    check(address.test(id), "INVALID_QUERY")
+    if (app) params.set("address", id)
+  } else if (operation === "pass") {
+    check(passId(id), "INVALID_QUERY")
+    if (app) params.set("id", id)
+    if (pinned) {
+      params.set("height", decimal(pinned.height, 32))
+      params.set("state", text(pinned.state, digest))
+    }
+  }
+  if (!app && operation === "blocks") params.set("type", "block")
+  if (!app && operation === "transactions") params.set("filter", "validated")
+  if (page) {
+    check(page.length <= 600 && Object.hasOwn(cursorFields, operation), "INVALID_QUERY")
+    const input = new URLSearchParams(page)
+    check(cursor(operation as Listing, Object.fromEntries(input)) === page, "INVALID_QUERY")
+    input.forEach((value, key) => params.set(key, value))
+  }
+  const path = app ? `/client/v1/${identity.bundle_id}/${operation}` : paths[operation]
+  return get(path + (params.size ? "?" + params : ""), signal)
 }
 
 export async function overview(signal: AbortSignal) {
@@ -111,16 +168,17 @@ export async function overview(signal: AbortSignal) {
     check(BigInt(indexed) <= BigInt(head), "RECHECK_HEAD")
   }
   const state = text(btc.status, /^(ready|syncing|unavailable)$/)
-  let stable = null
+  let stable = null, committed = null
   if (state !== "unavailable") {
     check(typeof btc.query_ready === "boolean" && typeof btc.consensus_ready === "boolean")
     for (const h of [btc.btc_height, btc.btc_stable_height])
       check(h === null || (typeof h === "number" && Number.isInteger(h) && h >= 0 && h < 2**32))
     if (state === "ready") check(btc.query_ready && btc.consensus_ready && btc.btc_height !== null)
     if (btc.btc_stable_height !== null) stable = decimal(btc.btc_stable_height, 32)
+    if (btc.btc_height !== null) committed = decimal(btc.btc_height, 32)
   }
-  return {head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
-    stable, state, updated: timestamp(data.updated_at)}
+  return {auth: session(data.client_session), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
+    stable, committed, state, updated: timestamp(data.updated_at)}
 }
 export type Overview = Awaited<ReturnType<typeof overview>>
 
@@ -128,20 +186,31 @@ function party(value: unknown) {
   return value == null ? null : text(object(value).hash, address)
 }
 
+const optional = (value: unknown, bits = 64) => value == null ? null : decimal(value, bits)
+const gas = (row: RecordData) => ({used: optional(row.gas_used), limit: optional(row.gas_limit)})
+
 function block(row: RecordData, view: Overview) {
   const id = text(row.hash, hash), n = decimal(row.height)
+  check(n !== "0" || id === identity.genesis_hash, "NETWORK_MISMATCH")
   check(n !== view.indexed || id === view.indexedHash, "CHAIN_CONFLICT")
-  return {kind: "block" as const, id, height: n, miner: party(row.miner),
+  check(n !== view.head || id === view.headHash, "CHAIN_CONFLICT")
+  return {kind: "block" as const, id, height: n, miner: party(row.miner), ...gas(row),
+    parent: row.parent_hash == null ? null : text(row.parent_hash, hash),
     count: decimal(row.transactions_count), time: timestamp(row.timestamp)}
 }
 
 function transaction(row: RecordData) {
   const fee = row.fee == null ? null : object(row.fee)
-  return {kind: "tx" as const, id: text(row.hash, hash), block: decimal(row.block_number ?? row.block),
-    from: party(row.from), to: party(row.to), amount: decimal(row.value, 256),
+  const n = optional(row.block_number ?? row.block)
+  check(n !== null || (row.block_number === null && row.status == null && row.timestamp == null))
+  return {kind: "tx" as const, id: text(row.hash, hash), block: n,
+    blockHash: row.block_hash == null ? null : text(row.block_hash, hash),
+    from: party(row.from), to: party(row.to), created: party(row.created_contract), amount: decimal(row.value, 256),
     fee: fee?.type === "actual" ? decimal(fee.value, 256) : null,
-    status: row.status === "ok" ? "执行成功" : row.status === "error" ? "执行失败" : "执行结果未知",
-    time: timestamp(row.timestamp)}
+    nonce: optional(row.nonce), position: optional(row.position), price: optional(row.gas_price, 256), ...gas(row),
+    input: row.raw_input == null ? null : text(row.raw_input, /^0x(?:[a-fA-F0-9]{2})*$/),
+    status: n === null ? "待打包" : row.status === "ok" ? "执行成功" : row.status === "error" ? "执行失败" : "执行结果未知",
+    time: n === null ? null : timestamp(row.timestamp)}
 }
 
 export type Block = ReturnType<typeof block>
@@ -161,41 +230,148 @@ async function detail(kind: "block" | "transaction" | "address", id: string, vie
     balance: row.coin_balance == null ? null : decimal(row.coin_balance, 256)}
 }
 
-export type Page = {blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean}
+function stateRef(row: RecordData) {
+  check(row.activation_registry_id === catalog.btc_activation_registry_id, "NETWORK_MISMATCH")
+  check(typeof row.btc_height === "number" && row.btc_height >= identity.btc_index_origin_height)
+  return {height: decimal(row.btc_height, 32), snapshot: text(row.snapshot_id, digest),
+    state: text(row.system_state_id, digest), registry: catalog.btc_activation_registry_id}
+}
+
+async function minerPass(id: string, signal: AbortSignal, expected?: ReturnType<typeof stateRef>) {
+  const data = await read("pass", signal, id, "", expected)
+  check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
+  const external = object(data.external_state), ref = stateRef(external)
+  const pass = object(data.pass), inscription = object(data.inscription)
+  check(pass.pass_id === id && inscription.inscription_id === id &&
+    inscription.state === pass.state && inscription.pass_kind === pass.pass_kind &&
+    decimal(inscription.resolved_height, 32) === ref.height, "STATE_CHANGED")
+  check(!expected || (expected.snapshot === ref.snapshot && expected.state === ref.state &&
+    expected.height === ref.height), "STATE_CHANGED")
+  const minted = decimal(inscription.mint_block_height, 32)
+  check(BigInt(minted) <= BigInt(ref.height))
+  return {...ref, id, minted, btcHash: text(external.stable_block_hash, digest),
+    owner: pass.owner_btc_addr ? text(pass.owner_btc_addr, /^[a-zA-Z0-9]{1,128}$/) : null,
+    reward: pass.usdb_main == null ? null : text(pass.usdb_main, address),
+    energy: decimal(pass.effective_energy, 128), kind: text(pass.pass_kind, /^(standard|collab)$/),
+    status: text(pass.state, /^(active|dormant|consumed|burned|invalid)$/)}
+}
+export type MinerPass = Awaited<ReturnType<typeof minerPass>>
+
+async function anchor(b: Block, signal: AbortSignal, indexReady: boolean) {
+  if (b.height === "0") return null
+  const data = await read("economics", signal, b.id)
+  const report = object(data.economics)
+  check(data.schema_version === "usdb-explorer-public:v1" &&
+    report.schema_version === "usdb-block-economics:v1", "UNSUPPORTED_VERSION")
+  check(report.block_hash === b.id && report.block_number === b.height &&
+    (!b.parent || report.parent_hash === b.parent), "BLOCK_NOT_CANONICAL")
+  check(report.status === "verified" && object(report.versions).btcAnchorPolicyVersion === 1)
+  const s = object(report.selector), ref = stateRef(s), amounts = object(report.amounts)
+  const id = text(s.pass_id, /^[0-9a-f]{64}i\d+$/)
+  check(passId(id) && typeof s.btc_anchor_age_blocks === "number")
+  const age = decimal(s.btc_anchor_age_blocks, 32)
+  const emission = decimal(amounts.emission_atoms, 256), fees = decimal(amounts.fees_atoms, 256)
+  const miner = decimal(amounts.miner_fees_atoms, 256), dao = decimal(amounts.dao_fees_atoms, 256)
+  check(emission === decimal(amounts.miner_emission_atoms, 256) && BigInt(fees) === BigInt(miner) + BigInt(dao))
+  let profile: MinerPass | undefined, issue: string | undefined
+  try {
+    check(indexReady, "INDEXER_NOT_READY")
+    profile = await minerPass(id, signal, ref)
+  } catch (error) {
+    issue = codeOf(error)
+    if (fatal(issue)) throw error
+  }
+  return {...ref, id, age, emission, fees, miner, dao, profile, issue}
+}
+
+export function codeOf(error: unknown) {
+  return error instanceof ReadError ? error.message : "INVALID_RESPONSE"
+}
+function fatal(code: string) {
+  return ["LOGIN_REQUIRED", "OWNER_REQUIRED", "AUTH_UNAVAILABLE", "CHAIN_IDENTITY_UNAVAILABLE",
+    "NETWORK_MISMATCH", "INDEXER_NETWORK_MISMATCH", "CHAIN_CONFLICT", "BLOCK_NOT_CANONICAL",
+    "RECHECK_HEAD", "INVALID_QUERY"].includes(code)
+}
+
+export type Page = {
+  blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean, next?: string, issue?: string,
+  pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
+}
+
+async function list(kind: Listing, view: Overview, signal: AbortSignal, page = "", subject?: Detail): Promise<Page> {
+  try {
+    const data = await read(kind, signal, subject?.id, page)
+    check(Array.isArray(data.items) && data.items.length <= 100)
+    const items = data.items.map(object)
+    const next = data.next_page_params == null ? undefined : cursor(kind, data.next_page_params)
+    check(!next || (items.length > 0 && next !== page))
+    if (kind === "blocks") return {blocks: items.map(row => block(row, view)), next}
+    const txs = items.map(transaction)
+    if (subject?.kind === "block") {
+      check(txs.every(t => t.block === subject.height && (!t.blockHash || t.blockHash === subject.id)), "CHAIN_CONFLICT")
+    }
+    if (subject?.kind === "address") {
+      check(txs.every(t => [t.from, t.to, t.created].some(id => id?.toLowerCase() === subject.id.toLowerCase())))
+    }
+    return {txs, next}
+  } catch (error) {
+    const code = codeOf(error)
+    if (fatal(code)) throw error
+    return kind === "blocks" ? {blockError: code} : {txError: code}
+  }
+}
 
 export async function load(route: string, view: Overview, signal: AbortSignal): Promise<Page> {
-  if (route === "" || route === "blocks" || route === "transactions") {
-    if (view.indexed == null) return {}
-    const [blocks, txs] = await Promise.all(["blocks", "transactions"].map(async key => {
-      if (route && key !== route) return []
-      try {
-        const {items} = await read(key === "blocks" ? "blocks" : "transactions", signal)
-        check(Array.isArray(items) && items.length <= 100)
-        return items.map(object)
-      } catch (error) {
-        if (error instanceof ReadError && error.message === "SOURCE_UNAVAILABLE") return undefined
-        throw error
-      }
-    }))
-    return {blocks: blocks?.map(row => block(row, view)), txs: txs?.map(transaction)}
+  const [path, page = "", ...extras] = route.split("?")
+  check(!extras.length && (!route.includes("?") || page.length > 0), "INVALID_QUERY")
+  if (path === "" || path === "bitcoin") {
+    check(!page, "INVALID_QUERY")
+    if (path || view.indexed === null) return {}
+    const [blocks, txs] = await Promise.all([list("blocks", view, signal), list("transactions", view, signal)])
+    return {...blocks, ...txs, next: undefined}
+  }
+  const [kind, id, ...extra] = path.split("/")
+  if (kind === "pass" && id && !extra.length && !page) {
+    check(view.state === "ready", "INDEXER_NOT_READY")
+    return {pass: await minerPass(id, signal)}
   }
   check(view.indexed != null, "INDEX_UNAVAILABLE")
-  const [kind, id, ...extra] = route.split("/")
-  check(id && !extra.length, "INVALID_QUERY")
+  if (path === "blocks" || path === "transactions") return list(path, view, signal, page)
+  check(id && !extra.length && (!page || kind === "address" || kind === "block"), "INVALID_QUERY")
   if (kind === "search" && hash.test(id)) {
     const results = await Promise.allSettled([detail("block", id, view, signal), detail("transaction", id, view, signal)])
     const details: Detail[] = []
     let partial = false
     for (const result of results) {
       if (result.status === "fulfilled") details.push(result.value)
-      else if (result.reason?.message !== "NOT_FOUND") {
-        if (!["SOURCE_UNAVAILABLE", "RATE_LIMITED"].includes(result.reason?.message)) throw result.reason
+      else if (codeOf(result.reason) !== "NOT_FOUND") {
+        if (!["SOURCE_UNAVAILABLE", "RATE_LIMITED"].includes(codeOf(result.reason))) throw result.reason
         partial = true
       }
     }
     check(details.length, partial ? "SOURCE_UNAVAILABLE" : "NOT_FOUND")
+    if (details.length === 1 && details[0].kind === "block") {
+      const item = details[0]
+      const activity = item.count === "0" ? {txs: []} : await list("block-transactions", view, signal, "", item)
+      return {details, partial, ...activity}
+    }
     return {details, partial}
   }
+  if (kind === "anchor") {
+    const item = await detail("block", id, view, signal)
+    check(item.kind === "block")
+    try {
+      return {details: [item], anchor: await anchor(item, signal, view.state === "ready")}
+    } catch (error) {
+      const issue = codeOf(error)
+      if (fatal(issue)) throw error
+      return {details: [item], issue}
+    }
+  }
   check(kind === "block" || kind === "transaction" || kind === "address", "INVALID_QUERY")
-  return {details: [await detail(kind, id, view, signal)]}
+  const item = await detail(kind, id, view, signal)
+  if (item.kind === "tx") return {details: [item]}
+  const activity = item.kind === "block" && item.count === "0" ? {txs: []} :
+    await list(item.kind === "block" ? "block-transactions" : "address-transactions", view, signal, page, item)
+  return {details: [item], ...activity}
 }

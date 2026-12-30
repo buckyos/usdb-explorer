@@ -2,7 +2,7 @@
   "schema_version": 1,
   "did": "did:bns:usdbexplorer.alice",
   "name": "usdbexplorer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "owner": "did:bns:alice",
   "author": "did:bns:alice",
   "show_name": "USDB Explorer",
@@ -23,8 +23,8 @@
   "presentation": {
     "title": {"zh-CN": "USDB Explorer", "en": "USDB Explorer"},
     "summary": {
-      "zh-CN": "只读查询 USDB 测试网区块、交易和地址，无需本机节点。",
-      "en": "Browse USDB testnet blocks, transactions and addresses without running a node."
+      "zh-CN": "浏览 USDB 测试网区块、交易和地址，核对 Bitcoin 锚点与历史矿工证，无需本机节点。",
+      "en": "Explore USDB testnet blocks, transactions, addresses, Bitcoin anchors and historical miner passes without running a node."
     },
     "description": {},
     "icons": {},

@@ -28,7 +28,7 @@ def stage(output, zone, zone_id, owner, endpoint):
     app["did"] = "did:bns:usdbexplorer." + owner
     app_dir = ROOT / "web/dist-buckyos"
     bundle = list((app_dir / "assets").glob("*.js"))
-    if len(bundle) != 1 or "/client/v1/session" not in bundle[0].read_text():
+    if len(bundle) != 1 or "/client/v1/" not in bundle[0].read_text():
         raise ValueError("Build the BuckyOS client first")
     if any(p.is_symlink() for p in app_dir.rglob("*")):
         raise ValueError("Unexpected symlink in Web build")
@@ -43,7 +43,8 @@ def stage(output, zone, zone_id, owner, endpoint):
     shutil.copyfile(HERE / "pikg.json", meta / "pikg.json")
     script = output / "dist"
     script.mkdir()
-    write(script / "policy.json", dict(zone=zone, zone_id=zone_id, owner=owner, origin=endpoint, network=network))
+    write(script / "policy.json", dict(zone=zone, zone_id=zone_id, owner=owner, origin=endpoint, network=network,
+                                       registry=catalog["btc_activation_registry_id"]))
     for name in ("main.py", "source.py"):
         shutil.copyfile(ROOT / "worker" / name, script / name)
     shutil.copytree(app_dir, script / "web")

@@ -1,8 +1,8 @@
-# 客户端读取契约 v1 · M0 草案
+# 客户端读取契约 v1 · M1.1 与 M1.2
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-[M2 开发版](m2.md)实现了下表中的 `overview`、`blocks`、`block`、`transactions`、`transaction`、`address` 六个操作。列表限第一页，其他操作和更完整的错误处理属于后续计划。
+网站和 [BuckyOS 开发版](m2.md)共用十项读取操作。四种列表已经支持分页。单块经济报告和历史矿工证通过[双链锚点页](dual-chain.md)按需读取。下表中标为 M3 的三项操作尚未开放。
 
 ## 数据源与网络
 
@@ -22,7 +22,7 @@
 
 ## 操作面
 
-下表为拟定的固定操作和上游读取映射。网站适配器直接读取右侧 GET。M2 的 App 通过同源 `GET /client/v1/{sourceId}/{operation}` 查询，由 Worker 将命名参数转换到右侧。此路径只属于规划中的 App，不改变现网。传输层成功时返回对应上游业务 JSON 的受限投影，客户端统一解析。未知操作、额外、重复或空参数返回 400。表中带 `*` 的 Blockscout 查询需在 M1/M3 固定真实响应样本，网关允许分类不等于各后端版本都实现了对应字段。
+网站适配器调用下表中的同源 GET。App 调用同源 `GET /client/v1/usdb-testnet-v1/{operation}`，由 Worker 校验参数并重新构造上游请求，仅返回页面所需字段。禁止额外或重复参数。App 的 `overview.client_session` 只含 `source`、`network` 和 `expires_at`，保留原 `GET /client/v1/session` 供独立检查。网站不需要也不读取会话元数据。带星号的接口以 Blockscout v9.0.2 源码与合成样本为基线，真实响应待 M1.4 验收。
 
 | operation | 参数 | 上游路径与约束 | 页面 |
 | --- | --- | --- | --- |
@@ -34,13 +34,25 @@
 | `transaction` * | `hash` | `/api/v2/transactions/{hash}` | 金额、回执状态、费用 |
 | `address` * | `address` | `/api/v2/addresses/{address}` | 余额 |
 | `address-transactions` * | `address`、分页 | `/api/v2/addresses/{address}/transactions` | 地址活动 |
-| `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
-| `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 内部调用，独立于顶层交易 |
-| `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
+| M3 `accounts` * | 分页 | `/api/v2/addresses/` | 账户排行，保留上游尾斜杠 |
+| M3 `internal-transactions` * | 分页 | `/api/v2/internal-transactions` | 内部调用，独立于顶层交易 |
+| M3 `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
 | `pass` | `id`，可选 `height,state` | `/api/usdb/v1/passes/{id}` | 经济属性、铭文关系 |
 | `economics` | `ref` | `/api/usdb/v1/blocks/{ref}/economics` | 绑定区块的经济报告 |
 
-参数按操作独立校验。`ref` 允许规范无符号十进制 uint64 区块高度或小写 `0x` 加 64 位十六进制哈希。`address` 为 `0x` 加 40 位十六进制。`id` 为小写 64 位十六进制、`i` 和规范十进制 uint32 序号。十进制除零本身不得有前导零。按参数编码，禁止拼接原始查询串或服务返回的 URL。Worker 首版仅开放已验收的操作和字段，尚无分页样本的操作只允许第一页。
+参数按操作独立校验。`block` 的 `ref` 允许规范无符号十进制 uint64 区块高度或小写 `0x` 加 64 位十六进制哈希。`block-transactions` 和 `economics` 只允许区块哈希。`address` 为 `0x` 加 40 位十六进制。`id` 为小写 64 位十六进制、`i` 和规范十进制 uint32 序号。十进制除零本身不得有前导零。按参数编码，禁止拼接原始查询串或服务返回的 URL。查询当前矿工证仅传 `id`，历史查询必须同时指定 `height` 和 `state`，分别为 uint32 BTC 高度及不带 `0x` 的 64 位小写系统状态 ID。客户端还须把返回的快照 ID 与所选区块核对。
+
+### Blockscout 续页
+
+按 [v9.0.2 通用续页实现](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/chain.ex#L804-L824)和[地址交易契约](https://github.com/blockscout/blockscout/blob/v9.0.2/apps/block_scout_web/lib/block_scout_web/controllers/api/v2/address_controller.ex#L316-L333)分组。首屏不带续页参数，后续页重新构造完整键集，禁止继承服务返回的路径、过滤器或身份参数。
+
+| 操作 | 允许的续页键 |
+| --- | --- |
+| `blocks` | `block_number, items_count` |
+| `transactions`、`block-transactions` | `block_number, index, items_count` |
+| `address-transactions` | `block_number, index, items_count, hash, inserted_at, value, fee` |
+
+`items_count` 必须大于零。仅地址活动中的待打包位置允许空区块号和序号。时间使用带 Z 的 UTC，金额按 uint256 精确处理。区块和全链交易列表的固定过滤分别为 `type=block`、`filter=validated`。详情页的续页始终携带原地址或区块哈希。仅当本标签页记录了前页时提供「上一页」，直接打开续页链接仍可回到第一页。
 
 `/rpc` 允许广播签名交易，App 不代理 RPC。`/api/faucet/v1/claims` 的 POST 受来源和限额约束，App 不代理领取、补款或管理。私有 Indexer、管理 API、`/socket`、任意 Blockscout 路径均不在读取范围内。详情见[现有前端](../../frontend/README.md)、[网关分类](../../gateway/explorer.go)和[水龙头](../faucet-api.md)。
 
@@ -50,10 +62,10 @@
 2. **判定索引**。`explorer.status=ready` 时取 `height/hash`。同高同哈希表示该次采样追上链头。低于链头时展示缺口与已覆盖范围。高于链头可能是采样时序，重新读取两侧再判定。同高不同哈希立即撤下相关结果，重验后仍冲突则阻断展示。`empty` 表示尚无索引，`unavailable` 表示无法读取。`/api/v2` 不自带网络身份，限定同一来源，核对可比高度上的区块哈希和详情标识，无法核实时标明未核对。
 3. **判定矿工证**。`indexer.status=ready`、`query_ready` 与 `consensus_ready` 都为真且有 `btc_height` 才可查询。`btc_stable_height` 可空，未知时不得用其他高度替代。`syncing` 或 `unavailable` 只关闭受影响功能。BTC 高度是 uint32，不能与 USDB 高度相减。
 4. **精确值**。USDB 高度、时间、能量、总数和 atoms 以规范十进制字符串进入领域层，检验范围后用整数运算，1 USDB = 10¹⁸ atoms。对 Blockscout 的 JSON 数字在解码之前做无损处理，拒绝已失去精度的数据。缺失、空值、空列表、零余额、合约创建时的空接收方分别呈现。交易执行状态与已打包、已确认分开。
-5. **搜索**。完整地址查地址，十进制高度查区块，铭文 ID 查矿工证。32 字节哈希在预算内同时查交易、区块，按响应标识核对，两个有效结果由用户选择。只有两个明确的未找到才报告无匹配。任一超时、索引不足或未支持，说明仍有未覆盖结果。禁止将任意输入作为路径透传。
-6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户排行和内部调用的[路由样本](../../gateway/explorer_test.go)分别含余额、地址与交易位置等不同键。矿工证列表每页 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、注册表或状态改变时丢弃整组分页。
+5. **搜索**。完整地址查地址，十进制高度查区块，铭文 ID 查矿工证。32 字节哈希在预算内同时查交易、区块，按响应标识核对，两个有效结果分别展示。只有两个明确的未找到才报告无匹配。任一超时、索引不足或未支持，说明仍有未覆盖结果。禁止将任意输入作为路径透传。
+6. **分页**。Blockscout 使用 `items/next_page_params`，只允许对应资源已审计的续页键、类型和长度，禁止覆盖固定过滤条件。账户排行和内部调用的[路由样本](../../gateway/explorer_test.go)分别含余额、地址与交易位置等不同键。M3 规划的矿工证列表每页 25 条，`total` 和能量均为字符串。首屏保留 `external_state`，之后带 BTC `height`、不带 `0x` 的 `state=system_state_id` 与不透明 `cursor`（最多 4096 字节）。`state` 依赖 `height`，`cursor` 依赖两者。详情沿用高度和状态，禁止带游标。快照标识、注册表或状态改变时丢弃整组分页。
 7. **区块经济**。使用详情哈希读取，响应的 `economics.schema_version` 为 `usdb-block-economics:v1`，外层无 `updated_at`。核对 `block_hash/block_number`。`verified` 时才显示 `amounts.emission_atoms`、`fees_atoms`、`miner_fees_atoms` 和 `dao_fees_atoms`。矿工证链接携带 `selector.pass_id`、`btc_height` 与 `system_state_id`。`genesis_not_applicable` 显示不适用。`usdb_semantics` 标为 `not_qualified` 的奖励、供应和手续费分配不显示，不重算共识公式，也不由单块推导全网供应。
-8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。客户端每视图初始最多 3 个并发查询，前台 15 秒刷新，无重叠轮询。单次端到端目标上限 15 秒。遇到限流或服务繁忙采用有上限的指数退避并加入抖动，尊重合法的 `Retry-After`。停止后台轮询，恢复前台重验。
+8. **请求预算**。公共网关当前并发上限为 8，USDB 读取总时限 12 秒，概览中的可选 Indexer 限时 4 秒。首页先取一次概览再并行读取两组列表，共三次客户端数据请求。单个请求超时为 15 秒，上轮完成后约 15 秒刷新。概览或详情暂不可达时按错误分类退避，最长约 120 秒。单个列表失败可保留其他数据并在下轮刷新时重试。停止后台轮询。锚点页依次取概览、区块、经济报告与历史证，最多四次请求，不轮询也不在恢复前台时自动重放。创世块跳过后两步。矿工证索引未就绪时跳过最后一步。
 
 ## 失败映射
 
@@ -62,8 +74,8 @@
 | App 401 / 403 | 清除受保护视图。提示重新登录或无权限，禁止切到访客入口 |
 | 身份不符或 `CHAIN_IDENTITY_UNAVAILABLE` | 分别说明身份冲突或无法确认，暂停该来源 |
 | 400 / 明确 404 | 纠正格式 / 仅说明该来源当前未找到，保留索引进度 |
-| 409 `STATE_CHANGED` | 撤下旧快照，提示从最新第一页重查，不拼接游标 |
-| 409 `BLOCK_NOT_CANONICAL` | 撤下分配结果，按高度重新定位规范块并标明哈希变化 |
+| 409 `STATE_CHANGED` | 撤下历史证和 BTC 哈希，保留单独核对成功的报告，提示手动重查 |
+| 409 `BLOCK_NOT_CANONICAL` | 撤下报告并提示用户按高度重新定位规范块 |
 | 429、`BUSY`、超时 | 显示受限或暂不可达与重试入口，避免多个组件各自立即重试 |
 | `INDEXER_*`、`HISTORY_UNAVAILABLE` | 区分同步、未配置、版本、身份和历史缺失，保留独立链查询 |
 | `ECONOMICS_NODE_UPGRADE_REQUIRED` | 详情可读，提示数据源尚不支持区块经济 |
