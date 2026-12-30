@@ -1,4 +1,4 @@
-"""Read-only projections of release-pinned public Explorer origins."""
+"""Read-only projections of release-pinned Explorer origins."""
 
 import datetime
 import http.client
@@ -80,20 +80,46 @@ def directory(policy):
         url = urlsplit(base)
         site = "https://" + url.netloc
         host, _ = origin(site)
-        require(url.port != 443 and base == site + url.path and re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", url.path)
+        require(hostname(host) and url.port != 443 and base == site + url.path and re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", url.path)
                 and host != policy["zone"] and not host.endswith("." + policy["zone"])
                 and not host.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa"))
                 and host.split(".")[-1][0].isalpha(), "INVALID_PUBLIC_BASE", 400)
     return sources
 
 
+# ipaddress.is_private also covers reserved and documentation addresses.
+LAN = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                                      "127.0.0.0/8", "fc00::/7", "::1/128")))
+
+
+def local_ip(ip):
+    return any(ip in network for network in LAN)
+
+
+def public_ip(ip):
+    return (ip.is_global and not ip.is_multicast and not ip.is_reserved and not ip.is_link_local
+            and (ip.version == 4 or not (ip.ipv4_mapped or ip.sixtofour or ip.teredo)))
+
+
 def origin(value):
-    """Accept a canonical HTTPS origin only at package assembly and startup."""
-    url = urlsplit(value)
-    require(hostname(url.hostname) and url.scheme == "https" and url.port != 0
-            and value == "https://" + url.hostname + (f":{url.port}" if url.port else ""),
-            "INVALID_ORIGIN", 400)
-    return url.hostname, url.port or 443
+    """Only explicit, canonical LAN or loopback literals may use cleartext."""
+    require(isinstance(value, str) and len(value) <= 512 and "%" not in value, "INVALID_ORIGIN", 400)
+    try:
+        url = urlsplit(value)
+        host, port = url.hostname, url.port
+    except ValueError:
+        raise Fault("INVALID_ORIGIN", 400) from None
+    require(host and url.scheme in ("http", "https") and port != 0, "INVALID_ORIGIN", 400)
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        require(url.scheme == "https" and hostname(host), "INVALID_ORIGIN", 400)
+        authority = host
+    else:
+        require(local_ip(ip) or (url.scheme == "https" and public_ip(ip)), "INVALID_ORIGIN", 400)
+        authority = str(ip) if ip.version == 4 else f"[{ip}]"
+    require(value == f"{url.scheme}://{authority}" + (f":{port}" if port else ""), "INVALID_ORIGIN", 400)
+    return host, port or (443 if url.scheme == "https" else 80)
 
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -231,18 +257,41 @@ def public_ips(host, port):
     ips = []
     for _, _, _, _, sockaddr in results:
         ip = ipaddress.ip_address(sockaddr[0])
-        require(ip.is_global and not ip.is_multicast and not ip.is_reserved and not ip.is_link_local
-                and (ip.version == 4 or not (ip.ipv4_mapped or ip.sixtofour or ip.teredo)),
-                "SOURCE_DENIED", 503)
+        require(public_ip(ip), "SOURCE_DENIED", 503)
         ips.append(ip)
     return ips
+
+
+class LocalConnection(http.client.HTTPConnection):
+    """Never resolve a name, consult proxy settings or follow a redirect on the LAN."""
+
+    def connect(self):
+        try:
+            ip = ipaddress.ip_address(self.host)
+        except ValueError:
+            raise Fault("SOURCE_DENIED", 503) from None
+        require(local_ip(ip) and "%" not in self.host, "SOURCE_DENIED", 503)
+        raw = socket.socket(socket.AF_INET if ip.version == 4 else socket.AF_INET6)
+        try:
+            raw.settimeout(self.timeout)
+            raw.connect((str(ip), self.port))
+        except OSError:
+            raw.close()
+            raise
+        self.sock = raw
 
 
 class PublicConnection(http.client.HTTPSConnection):
     """Pin the socket to an approved IP and verify TLS against the original DNS name."""
 
     def connect(self):
-        addresses = public_ips(self.host, self.port)
+        try:
+            ip = ipaddress.ip_address(self.host)
+        except ValueError:
+            addresses = public_ips(self.host, self.port)
+        else:
+            require((public_ip(ip) or local_ip(ip)) and "%" not in self.host, "SOURCE_DENIED", 503)
+            addresses = [ip]
         deadline = time.monotonic() + self.timeout
         for ip in addresses[:4]:
             remaining = deadline - time.monotonic()
@@ -262,9 +311,11 @@ class PublicConnection(http.client.HTTPSConnection):
         raise Fault("SOURCE_UNAVAILABLE", 503)
 
 
-def fetch(host, port, path):
+def fetch(host, port, path, scheme="https"):
     """Build a new GET with no session information, redirects or environment proxy."""
-    conn = PublicConnection(host, port, timeout=13, context=ssl.create_default_context())
+    require(scheme in ("https", "http"), "SOURCE_DENIED", 503)
+    conn = (LocalConnection(host, port, timeout=13) if scheme == "http" else
+            PublicConnection(host, port, timeout=13, context=ssl.create_default_context()))
     try:
         conn.request("GET", path, headers={"Accept": "application/json", "Connection": "close"})
         with conn.getresponse() as response:
@@ -676,6 +727,7 @@ class Source:
 
     def __init__(self, policy):
         self.host, self.port = origin(policy["origin"])
+        self.scheme = urlsplit(policy["origin"]).scheme
         self.policy = policy
         self.network = policy["network"]
         self.lock = threading.Lock()
@@ -693,7 +745,7 @@ class Source:
             if operation == "overview" or time.monotonic() >= self.expiry:
                 self.expiry = 0
                 self.generation += 1
-                data = overview(fetch(self.host, self.port, "/api/usdb/v1/overview"), self.network)
+                data = overview(fetch(self.host, self.port, "/api/usdb/v1/overview", self.scheme), self.network)
                 if data["explorer"]["status"] == "ready":
                     require(int(data["explorer"]["height"]) <= int(data["chain"]["height"]),
                             "RECHECK_HEAD", 503)
@@ -708,7 +760,7 @@ class Source:
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
             self.lock.release()
-        data = fetch(self.host, self.port, path)
+        data = fetch(self.host, self.port, path, self.scheme)
         if operation == "trends":
             result = trend_page(data, head, index, self.network)
         elif operation == "bitcoin":

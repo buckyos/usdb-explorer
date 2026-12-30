@@ -9,7 +9,7 @@
 ```mermaid
 flowchart LR
   subgraph site["公开网站"]
-    web["共享客户端 · 访客"] -->|同源 GET| ingress["现有 HTTPS 入口"]
+    web["共享客户端 · 访客"] -->|同源 GET| ingress["Explorer 入口"]
     web --> local["当前浏览器 · IndexedDB"]
     ingress --> gateway["Explorer Gateway"]
     legacy["现有 Blockscout 前端"] --> ingress
@@ -19,7 +19,7 @@ flowchart LR
     worker -->|应用实例与用户| hub["verify-hub"]
     worker --> private["应用数据目录 · 所有者收藏"]
   end
-  worker -->|经审核的 HTTPS 查询| ingress
+  worker -->|HTTPS 或指定内网 IP 的 HTTP 查询| ingress
   gateway --> indexed["Blockscout API 与索引库"]
   gateway --> usdb["USDB RPC 与私有 Indexer"]
   gateway --> stats["可选滚动统计 · 内存最多 120 块"]
@@ -52,7 +52,7 @@ flowchart LR
 
 1. 参考 USDBNode 标准 Python 脚本 Worker 的交付模式。安装时提供本地静态资源及受控网络目录。启动、停止、升级或移除只影响 Explorer App。服务失联时仍可打开本地错误页。
 2. Worker 校验预期 Host、运行时 Zone、应用 DID、完整实例 ID 及当前会话。通过平台 verify-hub 确认访问主体，直连端口同样校验，不信任浏览器自报身份。M2 先验证实例所有者登录，拒绝未授权主体。登录与续期使用平台能力，失败时停止请求、撤下内容，禁止回落到公开访问。Desktop 嵌入需单测允许的父页面和会话传递。
-3. Worker 对远端只实现[读取操作表](api.md)。浏览器不能传 URL、请求方法、任意路径、RPC 方法或透传报头。首期只连接随包审核的公开 HTTPS 来源。校验主机名、证书和端口，禁用重定向与环境代理。拒绝私人、回环、链路本地和保留目标，解析结果在建立实际连接时仍需符合策略。自建内网源若有需求，单独设计运维授权和目标限制。
+3. Worker 对远端只实现[读取操作表](api.md)。浏览器不能传 URL、请求方法、任意路径、RPC 方法或透传报头。只连接随包固定的[来源目录](networks.md#使用自己的节点)。公网 IP 与所有域名强制 HTTPS，域名的全部解析结果须为可接受的公网 IP。仅显式配置的私网与回环 IP 允许 HTTP，直接连接数值地址。禁用重定向与环境代理。
 4. 每次请求从零构造最小报头，绝不外传平台 Cookie、会话、用户标识、收藏、来源页或授权。只返回白名单 JSON 数据和受控错误，忽略上游 Cookie、重定向和可执行内容。限制响应体、并发、速率和耗时，日志只记录操作类型、来源 ID、状态和耗时。查询地址或哈希对提供数据的服务仍然可见。
 5. App 无需 USDBNode 邀请、节点授权、机密、Docker socket 或管理端口。远端查询始终只读。M3.4 的[个人收藏](m2.md#个人收藏)使用独立 Worker 本地接口，要求同源与请求防伪检查。按 Zone、App 实例、所有者和网络身份分区，不持久化查询历史。
 

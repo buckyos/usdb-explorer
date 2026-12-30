@@ -37,7 +37,7 @@
 
 默认仍从同源 `/api/` 查询。为每个备用来源单独配置同源只读反向代理。以 `west` 为例，`/sources/west/api/usdb/v1/overview` 只转到审核过的 `https://west.example.test/api/usdb/v1/overview`。保留查询参数和尾斜杠。仅开放[契约](api.md#操作面)中的 GET，校验证书和主机名，过滤 Cookie、授权及上游设置的 Cookie，保留限流和错误码。禁止按用户参数构造目标或回退到默认 API。配置元数据本身不会创建代理，也不会更改现有 Blockscout 入口。
 
-**App**　打包时可重复传入 `--mirror`。来源必须是独立的 HTTPS origin，不含路径。Web、Worker 和策略一起升级或回退。
+**App**　打包时用 `--origin` 固定默认来源，可重复传入 `--mirror`。每个来源只填协议、主机和可选端口，不含尾斜杠、路径、用户信息、查询或片段。公网 IP 和所有域名必须使用 HTTPS。显式内网地址见下文。Web、Worker 和策略一起升级或回退。
 
 ```bash
 python3 -B deploy/buckyos/stage.py \
@@ -49,6 +49,30 @@ python3 -B deploy/buckyos/stage.py \
 ```
 
 公开基址必须指向支持新版哈希路由的匿名网站。使用小写 HTTPS 域名，省略默认 443 端口，子目录只用字母、数字、下划线或短横线，以 `/` 结束，不含凭据、查询或片段。App 排除本 Zone 及其子域。打包时仅核对格式，须另外验证 DNS、站点归属和实际可达性。
+
+## 使用自己的节点
+
+从 `0.9.1` 开始，App 可从同一可信局域网中的 Explorer 读取数据。访问方式为浏览器通过 HTTPS 访问 OOD 上的 App，由 Worker 发起固定的只读 GET。客户端没有任意 URL 输入框，默认来源与备用来源都由安装包声明。
+
+1. 在提供数据的 USDB 节点初次同步前，运行 `usdb-node setup` 时为 `Provide full Explorer support (archive + private tracing)` 选择 `y`。这会启用历史状态和私有追踪。已有节点先核对 `usdb-node query-mode` 和历史覆盖。
+2. 在数据节点另外[部署完整 Explorer 服务](../handbook/README.md)，配置 `rpc.mode=local-node`，确认 `usdb-explorer check` 可通过。对 OOD 开放 [Explorer 的局域网入口](../handbook/networking.md)，将访问范围限制在可信设备。仅有节点 RPC 或管理控制台无法提供账户排行和内部交易索引。无需在源站开启 `client_preview`。
+3. 从 Worker 所在网络确认 `/api/usdb/v1/overview` 与 `/api/v2/blocks?type=block` 可读取。核对链 ID 和创世哈希，不能把另一条独立测试链作为备用源。按 [App 构建指南](m2.md)先生成 Web 产物，再将下面的示例替换为实际目标和地址。
+
+```bash
+python3 -B deploy/buckyos/stage.py \
+  --zone alice.example.test --zone-id did:bns:alice --owner alice \
+  --origin http://192.168.20.11:28080 dist/lan-preview
+```
+
+| 来源 | 支持的连接 |
+| --- | --- |
+| 明确的 IPv4 私网 IP | `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16` 允许 HTTP 或 HTTPS |
+| 明确的 IPv6 本地地址 | `fc00::/7` 允许 HTTP 或 HTTPS，使用规范压缩写法，例如 `http://[fd42::11]:28080` |
+| 回环 IP | `127.0.0.0/8` 和 `[::1]` 允许 HTTP 或 HTTPS。容器内回环指 Worker 自身。同一台物理机器上的独立节点通常应填写容器可达的主机局域网 IP |
+| 公网 IP | 仅 HTTPS，证书须对该 IP 有效 |
+| 域名 | 仅 HTTPS，保留完整 DNS 结果检查，解析中包含私网、回环或保留地址时拒绝。`localhost` 不能代替回环 IP |
+
+HTTP 不校验服务端身份，也不加密地址、哈希或查询结果，链身份检查只能降低连错链的风险。只在可信网络中启用。拒绝链路本地、未指定、多播和 IPv4 映射 IPv6 目标。HTTP 不查 DNS，不跟随重定向，不继承环境代理。浏览器不会直接连接内网源。来源选择器和页脚会标记 HTTP。未设置公开站点时，保留本地浏览和收藏，关闭公开链接复制、钱包与水龙头跳转。包含局域网地址的私有包仅供目标 Zone 使用。
 
 ## 验收与回退
 

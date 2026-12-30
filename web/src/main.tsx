@@ -59,7 +59,9 @@ const messages: Record<string, string> = {
   SOURCE_UNAVAILABLE: "暂时无法连接数据源，请稍后重试。",
 }
 
-const current = () => !location.hash ? "" :
+// Desktop adds its frame nonce to a bare app URL. Keep it out of chain routes.
+const frameLaunch = /^#bfp=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const current = () => !location.hash || (app && frameLaunch.test(location.hash)) ? "" :
   location.hash.startsWith(prefix) ? location.hash.slice(prefix.length) : "invalid"
 
 type Data = {view: Overview, page: Page}
@@ -548,7 +550,7 @@ function Explorer({sourceId, select, temporary}: {sourceId: string, select: (id:
           <button onClick={retry}>重新查询</button></section></> :
         state.data ? <ChainPage data={state.data} route={route}/> : <p className="empty" role="status">正在核对网络与索引…</p>}
       </main>
-      <footer><span>来源 · {source}</span><a href="./NOTICE.txt" target="_blank" rel="noopener noreferrer">第三方声明</a><span>{state.data && date(state.data.view.updated)}</span></footer>
+      <footer><span>来源 · {source}{app && source?.startsWith("http://") && " · HTTP 未加密"}</span><a href="./NOTICE.txt" target="_blank" rel="noopener noreferrer">第三方声明</a><span>{state.data && date(state.data.view.updated)}</span></footer>
     </div>
   </>
 }

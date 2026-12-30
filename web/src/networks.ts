@@ -96,6 +96,22 @@ function selected(directory: Directory, id: string) {
   return source
 }
 
+// Session metadata is display-only. All reads go through the same-origin Worker.
+function validSource(value: unknown) {
+  if (typeof value !== "string" || value.length > 512) return false
+  try {
+    const url = new URL(value)
+    const host = url.hostname
+    const port = url.protocol === "https:" ? ":443" : ":80"
+    if (url.port === "0" || (value !== url.origin && (url.port || value !== url.origin + port))) return false
+    if (url.protocol === "https:") return true
+    if (url.protocol !== "http:") return false
+    const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)
+    return (ipv4 && /^(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\./.test(host)) ||
+      host === "[::1]" || /^\[f[cd][0-9a-f]{2}:/.test(host)
+  } catch { return false }
+}
+
 export function session(raw: unknown, id: string) {
   if (!app) {
     const directory = siteDirectory()
@@ -105,8 +121,7 @@ export function session(raw: unknown, id: string) {
   if (data?.network !== identity.bundle_id || !Number.isSafeInteger(data.expires_at))
     throw new ReadError("NETWORK_MISMATCH")
   if (!Array.isArray(data.sources) || data.sources.some(item =>
-      typeof item?.id !== "string" || typeof item.origin !== "string" ||
-      !/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(item.origin))) throw new ReadError("INVALID_DIRECTORY")
+      typeof item?.id !== "string" || !validSource(item.origin))) throw new ReadError("INVALID_DIRECTORY")
   const directory = validate(data.sources, data.public_base, data.classic, data.faucet)
   const source = selected(directory, id).origin
   if (data.source_id !== id || data.source !== source) throw new ReadError("SOURCE_UNKNOWN")

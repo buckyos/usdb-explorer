@@ -1,0 +1,27 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-lan-sources",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "security",
+    "testing",
+    "documentation"
+  ],
+  "summary": "Explorer 私有 App 可从局域网或回环 IP 读取自建节点的 HTTP 浏览器接口",
+  "details": [
+    "仅对明确配置的 IPv4 私网、IPv6 ULA 和回环 IP 开放 HTTP。公网 IP 与域名要求 HTTPS。Worker 核对链身份，拒绝重定向，浏览器标注明文来源。",
+    "未配置独立公开站点时，关闭公开链接分享及钱包、水龙头跳转。"
+  ],
+  "operator_actions": [
+    "如需使用可信局域网节点，在节点上启用完整 Explorer 支持并部署索引与网关，再用 Worker 可达的浏览器入口地址组装私有包。容器内回环地址指向容器自身。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

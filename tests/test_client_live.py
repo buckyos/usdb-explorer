@@ -101,6 +101,18 @@ class LiveExplorer(unittest.TestCase):
         econ = cls.live.read("/api/usdb/v1/blocks/" + cls.hash + "/economics")
         cls.report = source.economics(econ, cls.hash, POLICY)["economics"]
 
+    def test_worker_transport(self):
+        # Exercise the packaged transport policy independently of the preview adapter.
+        worker = source.Source(dict(POLICY, origin=self.live.origin))
+        overview = worker.read(source.PREFIX + "overview")
+        self.assertEqual(overview["network"]["genesis_hash"], NETWORK["genesis_hash"])
+        block = worker.read(source.PREFIX + "block?ref=" + self.hash)
+        tx = worker.read(source.PREFIX + "transaction?hash=" + self.tx["hash"])
+        self.assertEqual(block["hash"], self.hash)
+        self.assertEqual(tx["hash"], self.tx["hash"])
+        self.assertEqual(tx["block_number"], block["height"])
+        self.assertEqual(tx["fee"], self.tx["fee"])
+
     def test_candidates(self):
         path = "/api/usdb/v1/passes"
         data = source.candidate_page(self.live.read(path), path, POLICY)

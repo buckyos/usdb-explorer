@@ -1,0 +1,25 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-desktop-launch",
+  "type": "fixed",
+  "scopes": [
+    "explorer",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "修复从 BuckyOS Desktop 打开 Explorer 时误报网络未开放的问题",
+  "details": [
+    "App 将 Desktop 生成的 #bfp=<UUID> 启动片段识别为首页，保留未知网络和非法链接提示。普通网站路由保持不变。"
+  ],
+  "operator_actions": [
+    "已试用旧版私有 App 的用户可用同一实例身份升级到 0.9.2，重新从 Desktop 打开应用。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

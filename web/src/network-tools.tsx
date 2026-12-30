@@ -61,6 +61,8 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
           {item.id === id ? <span>使用中</span> : <span>切换</span>}
         </button>)}
         <small>{directory.sources.length === 1 ? "此版本只配置了一个来源。" : "手动切换后返回概览并重新核验。仅在本标签页生效。"}</small>
+        {app && directory.sources.some(item => item.origin.startsWith("http://")) &&
+          <small className="warn">HTTP 来源未加密，仅适合可信内网。回环地址指向应用自身。</small>}
         {view && <p>链头 #{format(view.head)}　·　{view.indexed ? "已索引 #" + format(view.indexed) : "索引不可用"}</p>}
       </> : <small role="status">{failed ? "无法加载来源目录，请核对配置或重新登录。" : "正在读取来源目录…"}</small>}
       <details><summary>核对网络标识</summary>

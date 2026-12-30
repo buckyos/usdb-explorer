@@ -28,7 +28,7 @@ def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None, 
     for spec in mirrors:
         name, sep, value = spec.partition("=")
         if not sep or name in policy["mirrors"]:
-            raise ValueError("Expected unique mirror ID=https://host")
+            raise ValueError("Expected a unique mirror ID=ORIGIN")
         policy["mirrors"][name] = value
     app = parse((HERE / "app.json").read_bytes())
     app["owner"] = app["author"] = "did:bns:" + owner
@@ -70,9 +70,11 @@ def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None, 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for field in ("zone", "zone-id", "owner", "origin"):
+    for field in ("zone", "zone-id", "owner"):
         parser.add_argument("--" + field, required=True)
-    parser.add_argument("--mirror", action="append", default=[], metavar="ID=HTTPS_ORIGIN")
+    parser.add_argument("--origin", required=True, help="Explorer HTTPS origin or HTTP on an explicit LAN/loopback IP")
+    parser.add_argument("--mirror", action="append", default=[], metavar="ID=ORIGIN",
+                        help="Additional source with the same address rules as --origin")
     parser.add_argument("--public-base", help="Reviewed HTTPS website mount ending in / for public links")
     parser.add_argument("--classic", action="store_true", help="Enable classic pages at the reviewed public website origin")
     parser.add_argument("--faucet", action="store_true", help="Link to the reviewed classic testnet faucet")

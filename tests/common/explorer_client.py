@@ -206,7 +206,7 @@ def running(server):
 
 
 @contextmanager
-def local_tls(folder, *, mirror=False):
+def local_tls(folder, *, mirror=False, http=False):
     """Use the real pinned TLS connection, substituting only the resolver and test trust root."""
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -238,15 +238,16 @@ def local_tls(folder, *, mirror=False):
     tls.load_cert_chain(cert, key)
     client = ssl.create_default_context(cafile=str(cert))
     with ExitStack() as stack:
-        def serve():
+        def serve(*, cleartext=False):
             server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
-            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            if not cleartext:
+                server.socket = tls.wrap_socket(server.socket, server_side=True)
             server.seen, server.data = [], records()
             return stack.enter_context(running(server))
 
-        server = serve()
+        server = serve(cleartext=http)
         if mirror:
             server.mirror = serve()
         stack.enter_context(patch.object(source, "public_ips", return_value=[source.ipaddress.ip_address("127.0.0.1")]))
         stack.enter_context(patch.object(source.ssl, "create_default_context", return_value=client))
-        yield server, ORIGIN + ":" + str(server.server_port)
+        yield server, ("http://127.0.0.1" if http else ORIGIN) + ":" + str(server.server_port)

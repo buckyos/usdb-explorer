@@ -90,7 +90,7 @@ class PolicyTest(unittest.TestCase):
 
     def test_approved_origin(self):
         self.assertEqual(source.origin("https://explorer.example.test:28443"), ("explorer.example.test", 28443))
-        for value in ("https://127.0.0.1", "https://[::1]", "https://user@demo.example.test",
+        for value in ("https://user@demo.example.test",
                       "http://one.example", "https://one.example/path", "https://one.example?x=1",
                       "https://one.example#fragment", "https://one.example:0"):
             with self.subTest(origin=value), self.assertRaises((source.Fault, ValueError)):
@@ -99,6 +99,30 @@ class PolicyTest(unittest.TestCase):
             replies = [(0, 0, 0, "", ("1.1.1.1", 443)), (0, 0, 0, "", (ip, 443))]
             with patch.object(socket, "getaddrinfo", return_value=replies), self.assertRaises(source.Fault):
                 source.public_ips("example.test", 443)
+
+    def test_numeric_source_policy(self):
+        for host in ("10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.1", "127.0.0.1",
+                     "127.2.3.4", "[::1]", "[fd42::a]", "[fc00::1]"):
+            with self.subTest(host=host):
+                self.assertEqual(source.origin("http://" + host), (host.strip("[]"), 80))
+                self.assertEqual(source.origin("https://" + host + ":28443"), (host.strip("[]"), 28443))
+                with self.assertRaises(source.Fault):
+                    source.directory(dict(POLICY, public_base="https://" + host + "/"))
+        self.assertEqual(source.origin("https://1.1.1.1"), ("1.1.1.1", 443))
+        self.assertEqual(source.origin("https://[2606:4700:4700::1111]"), ("2606:4700:4700::1111", 443))
+        for host in ("1.1.1.1", "172.15.1.1", "172.32.0.1", "192.169.1.1", "10.example.test", "localhost",
+                     "localhost.local", "example.test", "0.0.0.0", "127.1", "2130706433", "0x7f000001",
+                     "127.00.0.1", "100.64.1.1", "169.254.169.254", "192.0.2.1", "224.0.0.1",
+                     "255.255.255.255", "[::]", "[fe80::1]", "[fd42::1%25eth0]", "[::ffff:7f00:1]",
+                     "[2606:4700:4700::1111]", "user@127.0.0.1", "127.0.0.1:0", "10.0.0.1:65536",
+                     "127.0.0.1/rpc", "127.0.0.1?", "127.0.0.1#fragment", "127.0.0.1:"):
+            with self.subTest(host=host), self.assertRaisesRegex(source.Fault, "INVALID_ORIGIN"):
+                source.directory(dict(POLICY, mirrors={"lan": "http://" + host}))
+        for host in ("example.test", "169.254.169.254", "1.1.1.1", "::ffff:7f00:1"):
+            with self.subTest(host=host), patch.object(socket, "socket") as sock:
+                with self.assertRaisesRegex(source.Fault, "SOURCE_DENIED"):
+                    source.fetch(host, 80, "/api/usdb/v1/overview", "http")
+                sock.assert_not_called()
 
     def test_release_directory(self):
         self.assertEqual(source.directory(POLICY), {"default": POLICY["origin"]})
@@ -387,7 +411,8 @@ class IntegrationTest(unittest.TestCase):
         self.addCleanup(stack.close)
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         multiple = self._testMethodName in ("test_directory", "test_network_and_links")
-        self.upstream, self.origin = stack.enter_context(local_tls(tmp, mirror=multiple))
+        http = self._testMethodName in ("test_http_transport", "test_network_and_links")
+        self.upstream, self.origin = stack.enter_context(local_tls(tmp, mirror=multiple, http=http))
         policy = dict(POLICY, origin=self.origin)
         if multiple:
             self.mirror = self.upstream.mirror
@@ -599,6 +624,28 @@ class IntegrationTest(unittest.TestCase):
         self.app.tokens = 0
         self.assertEqual(self.call()[0], 429)
 
+    def test_http_transport(self):
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""}):
+            with patch.object(socket, "getaddrinfo", side_effect=AssertionError("unexpected DNS lookup")):
+                result = self.app.sources["default"].read(PREFIX + "overview")
+                self.assertEqual(result["network"]["genesis_hash"], NETWORK["genesis_hash"])
+            status, data = self.call()
+            self.assertEqual(status, 200)
+            self.assertEqual(data["client_session"]["source"], self.origin)
+            self.assertIsNone(data["client_session"]["public_base"])
+            self.assertEqual(self.call("accounts")[0], 200)
+        for path, headers in self.upstream.seen:
+            self.assertTrue(path.startswith("/api/"))
+            self.assertEqual(headers["Host"], self.origin.removeprefix("http://"))
+            self.assertFalse({"cookie", "authorization", "origin", "referer"} & {k.lower() for k in headers})
+        self.upstream.data[OVERVIEW] = "redirect"
+        n = len(self.upstream.seen)
+        self.assertEqual(self.call()[0], 503)
+        self.assertEqual(len(self.upstream.seen), n + 1)
+        self.upstream.data[OVERVIEW] = dict(HEAD, network=dict(NETWORK, chain_id="1"))
+        self.assertEqual(self.call("transactions")[0], 409)
+        self.assertEqual(self.upstream.seen[-1][0], OVERVIEW)
+
     def test_source_validation(self):
         self.upstream.data["/api/v2/blocks/" + HASH] = {**BLOCK, "hash": TX}
         self.assertEqual(self.call("block?ref=" + HASH)[0], 502)
@@ -621,11 +668,16 @@ class IntegrationTest(unittest.TestCase):
                      "--origin", POLICY["origin"], "--classic", "--faucet", "--require-signed", str(target)]
             self.assertNotEqual(subprocess.run(stage, capture_output=True).returncode, 0)
             self.assertFalse(target.exists())
-            subprocess.run(stage + ["--public-base", PUBLIC], check=True)
+            approved = stage + ["--public-base", PUBLIC]
+            denied = approved + ["--mirror", "backup=http://10.example.test"]
+            self.assertNotEqual(subprocess.run(denied, capture_output=True).returncode, 0)
+            self.assertFalse(target.exists())
+            subprocess.run(approved + ["--mirror", "backup=http://192.168.20.11:28080"], check=True)
             self.assertTrue(json.loads((target / "delivery.json").read_bytes())["requireSigned"])
             packed = json.loads((target / "dist/policy.json").read_bytes())
             self.assertTrue(packed["classic"] and packed["faucet"])
             self.assertEqual(packed["public_base"], PUBLIC)
+            self.assertEqual(packed["mirrors"], {"backup": "http://192.168.20.11:28080"})
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             with tarfile.open(os.environ["EXPLORER_SCRIPT_ARCHIVE"]) as archive:
@@ -723,7 +775,7 @@ main.main()
             if request.method != "GET":
                 self.assertEqual((mode, request.method, request.url), ("app", "PUT", base + PREFIX + "favorites"))
             if request.url == f"https://desktop.{ZONE}/":
-                route.fulfill(content_type="text/html", body=f'<iframe width="538" height="346" src="{base}/"></iframe>')
+                route.fulfill(content_type="text/html", body=f'<iframe width="538" height="346" src="{base}/#bfp=0fa912ec-44b9-4c5c-bbe7-bbbfe8a3f6ff"></iframe>')
                 return
             self.assertTrue(request.url.startswith(base + "/"))
             path = request.url[len(base):]
@@ -760,6 +812,9 @@ main.main()
         page.locator(".row").filter(has_text="1.000000000000000001 USDB").wait_for()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 3)
         if directory:
+            if mode == "app":
+                self.assertIn("HTTP 未加密", page.locator("footer").inner_text())
+                self.assertIn(self.origin, page.locator("footer").inner_text())
             site = "https://public.example.test" if mode == "app" else base
             faucet = page.get_by_role("link", name="测试网水龙头")
             self.assertEqual(faucet.get_attribute("href"), site + "/usdb/faucet")
@@ -881,6 +936,10 @@ main.main()
             frame.get_by_text("BuckyOS 会话已失效，请从桌面重新登录后再试。", exact=True).wait_for()
             self.assertNotIn("154,516", frame.locator("body").inner_text())
             self.verify.return_value = True
+            before = len(requests)
+            page.frames[-1].evaluate("location.hash = '#bfp=invalid'")
+            frame.get_by_text("该链接的网络尚未开放或已停用", exact=False).wait_for()
+            self.assertFalse(any(path.startswith("/client/") for path in requests[before:]))
         context.close()
         self.assertEqual(errors, [])
 
@@ -899,6 +958,8 @@ main.main()
         picker.click()
         self.assertTrue(page.get_by_role("button", name="USDB 主网", exact=False).is_disabled())
         self.assertTrue(default.is_disabled())
+        if mode == "app":
+            self.assertIn("仅适合可信内网", page.locator(".directory").inner_text())
         for width in (320, 538, 1024):
             page.set_viewport_size({"width": width, "height": 346 if width == 538 else 820})
             self.assertTrue(page.locator(".directory").evaluate("e => e.scrollWidth <= e.clientWidth"))
@@ -1034,6 +1095,19 @@ main.main()
         page.get_by_text("查询标识或分页参数无效", exact=False).wait_for()
         self.assertFalse(share.count())
         self.assertFalse(any("west" in p for p in requests[before:]))
+
+        if mode == "app":
+            # Even corrupt display metadata must not label a DNS name as a LAN IP.
+            original = self.app.directory
+            try:
+                self.app.directory = [original[0], dict(id="west", origin="http://10.example.test")]
+                self.app.tokens = 24
+                page.goto(root)
+                page.reload()
+                page.get_by_text("来源目录配置无效，请联系管理员。", exact=True).wait_for()
+                self.assertNotIn("10.example.test", page.locator("body").inner_text())
+            finally:
+                self.app.directory = original
 
     def review_anonymous_links(self, browser, links, snapshot):
         # Open actual clipboard values in a fresh, anonymous website context.

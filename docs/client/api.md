@@ -6,7 +6,7 @@
 
 ## 数据源与网络
 
-[发布目录](networks.md)按网络绑定来源 ID、确定的 HTTPS origin 与固定操作集。公共分享基址由部署者另行指定，不能从来源推导。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
+[发布目录](networks.md)按网络绑定来源 ID、经审核的来源 origin 与固定操作集。公共分享基址由部署者另行指定，不能从来源推导。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。
 
 [测试网目录](../../explorer/networks/usdb-testnet-v1.json)与[固定上游契约](../../explorer/networks/usdb-testnet-v1.contract.json)是预期身份的依据。禁止从服务的第一次响应学习预期值。[overview.schema.json](overview.schema.json) 是测试网概览最小字段投影，用于样本验收，允许忽略其他字段。它不代替实际网络身份核验和跨字段检查。
 
