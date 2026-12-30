@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "did": "did:bns:usdbexplorer.alice",
+  "name": "usdbexplorer",
+  "version": "0.1.0",
+  "owner": "did:bns:alice",
+  "author": "did:bns:alice",
+  "show_name": "USDB Explorer",
+  "categories": ["dapp"],
+  "permissions": [],
+  "window": {"mobile_header": "standard"},
+  "selector_type": "single",
+  "service_config_tips": {
+    "service_endpoints": {
+      "www": {
+        "protocol": "http",
+        "inner_port": 3000,
+        "required": true,
+        "expose": {"route": {"type": "web"}, "scope": "", "allow_guest": false}
+      }
+    }
+  },
+  "presentation": {
+    "title": {"zh-CN": "USDB Explorer", "en": "USDB Explorer"},
+    "summary": {
+      "zh-CN": "只读查询 USDB 测试网区块、交易和地址，无需本机节点。",
+      "en": "Browse USDB testnet blocks, transactions and addresses without running a node."
+    },
+    "description": {},
+    "icons": {},
+    "links": {},
+    "license": "UNLICENSED"
+  }
+}

@@ -7,11 +7,11 @@ USDB 区块浏览器与公共 RPC 接入服务。包含 Blockscout 集成、USDB
 本工程从 `buckyos/usdb` 的 `0b946e03c71f70e6dfe0bb1bc44d9e6b3ce803ec` 迁出，来源路径记录在
 [MIGRATION.json](MIGRATION.json)。新版本使用本仓库的 `vX.Y.Z`，不要求创建节点 `rN` 或更新节点 release lock。
 
-## 新版客户端设计 · M0
+## 新版客户端与 BuckyOS App
 
-[产品设计与评审](docs/client/README.md)覆盖公开网站和独立 BuckyOS App 共用的浏览体验。
-在本地用浏览器打开[交互原型](docs/client/prototype/index.html)即可离线体验模拟数据。
-当前发布仍使用现有 Blockscout 前端，M0 不改变安装和部署流程。
+[M2 开发与验证](docs/client/m2.md)介绍共用的 React 客户端、BuckyOS 只读 Worker 和私有 PIKG 构建。
+新客户端可以查询测试网区块、交易和地址。远端仍需可用的 Explorer 查询服务。
+当前发布仍使用原有 Blockscout 前端。完整产品规划与离线原型见[设计与评审](docs/client/README.md)。
 
 ## 使用
 
@@ -36,6 +36,8 @@ v0 到 v1 是网络重置，按[重置部署](docs/handbook/network-reset.md)清
 | --- | --- |
 | `explorer/` | 部署控制、安装器、网络 catalog/contract、第三方镜像 lock |
 | `frontend/` | 固定 Blockscout 源码上的 USDB 导航、网络概览和矿工证查询；独立构建与镜像发布 |
+| `web/` | 独立的共享网站与 BuckyOS 客户端 |
+| `worker/`、`deploy/buckyos/` | BuckyOS 单 Worker、私有应用策略和开发包组装 |
 | `gateway/` | 独立 Go module：公共 RPC、浏览器 API，以及独立进程运行的可选水龙头 |
 | `scripts/prepare_release.py` | 本仓库的 annotated tag 准备工具 |
 | `.github/workflows/` | 独立 CI、构建草稿、手动 Publish |

@@ -6,3 +6,7 @@ tests
 docs
 image-security
 .cache
+
+web
+worker
+deploy/buckyos

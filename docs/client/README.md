@@ -1,10 +1,10 @@
-# USDB Explorer 客户端 · M0
+# USDB Explorer 客户端
 
 [产品设计](product.md) · [双部署架构](architecture.md) · [读取契约](api.md) · [交付计划](delivery.md)
 
 **用户安装一个 BuckyOS App 就能查链。** 用户也可以直接访问公开网站。两种入口共用自主设计的界面，远端 Explorer 提供查询服务。个人设备无需运行 USDBNode、Bitcoin、Blockscout 或数据库。远端不可用时，客户端会说明受影响的功能。
 
-本目录是 M0 评审基线。现有网站、CLI、镜像和网关仍照常构建。这里没有生产客户端、可安装的 PIKG 或主网入口。
+[M2 开发版](m2.md)已实现首批共享查询页面、标准 Worker 和私有打包工具。真实数据源与 OOD 实机验收仍待完成。以下保留 M0 产品评审基线，原型中的规划功能可能尚未接入开发版。
 
 ## 打开原型
 

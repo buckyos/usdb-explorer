@@ -1,0 +1,20 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-buckyos-readonly-client",
+  "type": "added",
+  "scopes": ["explorer", "deployment", "security", "testing", "documentation"],
+  "summary": "提供独立构建的测试网只读客户端与 BuckyOS 私有开发包工具",
+  "details": [
+    "网站预览和 BuckyOS App 共用区块、交易和地址查询页面。App 通过单个 Python Worker 读取指定的公开 HTTPS 数据源，无需本地节点。",
+    "Worker 校验 Zone、应用实例和所有者会话，仅开放固定读取操作。来源身份或同高区块哈希不符时暂停展示。",
+    "开发包需按目标 Zone 单独构建，尚未完成正式 OOD 和真实测试链验收。现有安装器、Blockscout 网站和镜像保持原有行为。"
+  ],
+  "operator_actions": [],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

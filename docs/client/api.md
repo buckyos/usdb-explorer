@@ -2,6 +2,8 @@
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
+[M2 开发版](m2.md)实现了下表中的 `overview`、`blocks`、`block`、`transactions`、`transaction`、`address` 六个操作。列表限第一页，其他操作和更完整的错误处理属于后续计划。
+
 ## 数据源与网络
 
 发布时将已审核的来源 ID 映射到网络目录、一个确定的 HTTPS origin、公共分享基址和允许的操作集。浏览器只选择来源 ID。网站使用同源入口，App 端由 Worker 映射远端。原型只有离线样本，未指定真实服务域名。运营地址、可用性和容量在接入前单独验收。

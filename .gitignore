@@ -5,3 +5,6 @@ dist/
 *.log
 image-security/
 .cache/trivy/
+
+/web/node_modules/
+/web/dist-buckyos/
