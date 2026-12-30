@@ -330,11 +330,11 @@ func (g *gateway) usdb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	blockRef, economics := economicsResource(resource)
-	if !anchor && !economics && resource != "overview" && resource != "passes" && !(strings.HasPrefix(resource, "passes/") && validPassID(strings.TrimPrefix(resource, "passes/"))) {
+	if !anchor && !economics && resource != "trends" && resource != "overview" && resource != "passes" && !(strings.HasPrefix(resource, "passes/") && validPassID(strings.TrimPrefix(resource, "passes/"))) {
 		publicError(w, &publicFailure{404, "NOT_FOUND"})
 		return
 	}
-	if ((resource == "overview" || economics) && len(q) != 0) || (!anchor && resource != "passes" && q.Get("cursor") != "") {
+	if ((resource == "overview" || resource == "trends" || economics) && len(q) != 0) || (!anchor && resource != "passes" && q.Get("cursor") != "") {
 		publicError(w, &publicFailure{400, "INVALID_QUERY"})
 		return
 	}
@@ -358,6 +358,15 @@ func (g *gateway) usdb(w http.ResponseWriter, r *http.Request) {
 	}
 	if anchor {
 		value, err := g.anchorRead(ctx, kind, ref, q)
+		if err != nil {
+			publicError(w, err)
+			return
+		}
+		publicJSON(w, 200, value)
+		return
+	}
+	if resource == "trends" {
+		value, err := g.trendPage(ctx)
 		if err != nil {
 			publicError(w, err)
 			return

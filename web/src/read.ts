@@ -557,7 +557,59 @@ async function blockchainList(kind: "accounts" | CallListing, signal: AbortSigna
   return {calls: callPage(items, subject, start, end), callSubject: subject, next}
 }
 
+const trendIssues = ["ECONOMICS_HISTORY_UNAVAILABLE", "ECONOMICS_NODE_UPGRADE_REQUIRED",
+  "ECONOMICS_POLICY_UNSUPPORTED", "ECONOMICS_REPLAY_LIMIT", "ECONOMICS_VERIFICATION_FAILED",
+  "ECONOMICS_TIMEOUT", "BUSY", "TRENDS_UNAVAILABLE"]
+
+function trendPoint(value: unknown, view: Overview) {
+  const row = object(value), amounts = object(row.amounts)
+  function integer(value: unknown, bits = 64) {
+    check(typeof value === "string")
+    return BigInt(decimal(value, bits))
+  }
+  const n = integer(row.height), stamp = integer(row.timestamp), gas = integer(row.gas_used)
+  const id = text(row.hash, hash), parent = text(row.parent_hash, hash)
+  check(n > 0n && stamp <= 253402300799n && id !== identity.genesis_hash && (n === 1n) === (parent === identity.genesis_hash))
+  check(n <= BigInt(view.head), "RECHECK_HEAD")
+  check((row.height !== view.head || (id === view.headHash && row.timestamp === view.time)) &&
+    (row.height !== view.indexed || id === view.indexedHash), "CHAIN_CONFLICT")
+  const count = row.transactions, failed = row.failed
+  check(typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 2000 &&
+    typeof failed === "number" && Number.isInteger(failed) && failed >= 0 && failed <= count)
+  const before = integer(amounts.issued_before_atoms, 256), after = integer(amounts.issued_after_atoms, 256)
+  const emission = integer(amounts.emission_atoms, 256), fees = integer(amounts.fees_atoms, 256)
+  const miner = integer(amounts.miner_fees_atoms, 256), dao = integer(amounts.dao_fees_atoms, 256)
+  check(before + emission === after && emission === integer(amounts.miner_emission_atoms, 256) &&
+    miner + dao === fees && (count > 0 || (fees === 0n && gas === 0n)))
+  return {n, id, parent, stamp, gas, count: BigInt(count), failed: BigInt(failed), before, after, emission, fees, miner, dao}
+}
+
+async function trends(signal: AbortSignal, view: Overview) {
+  const data = await get(app ? "/client/v1/" + identity.bundle_id + "/trends" : "/api/usdb/v1/trends", signal)
+  check(data.schema_version === "usdb-explorer-public:v1", "UNSUPPORTED_VERSION")
+  const status = text(data.status, /^(ready|collecting|partial)$/)
+  const issue = data.issue
+  check(status === "partial" ? typeof issue === "string" && trendIssues.includes(issue) : issue === undefined)
+  check(Array.isArray(data.items) && data.items.length > 0 && data.items.length <= 120)
+  const rows = data.items.map(row => trendPoint(row, view))
+  const seen = new Set<string>()
+  rows.forEach((row, i) => {
+    check(!seen.has(row.id))
+    seen.add(row.id)
+    check(!seen.has(row.parent))
+    if (i) {
+      const child = rows[i-1]
+      check(child.n === row.n + 1n && child.parent === row.id &&
+        child.stamp > row.stamp && child.before === row.after, "STATE_CHANGED")
+    }
+  })
+  check((status === "ready") === (rows.length === 120 || rows.at(-1)!.n === 1n))
+  return {status, rows, issue: typeof issue === "string" ? issue : undefined, updated: timestamp(data.updated_at)}
+}
+export type TrendData = Awaited<ReturnType<typeof trends>>
+
 export type Page = {
+  trends?: TrendData,
   accounts?: ReturnType<typeof accountPage>, calls?: InternalCall[], callSubject?: Detail,
   bitcoin?: BitcoinPage, events?: Events,
   blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean, next?: string, issue?: string,
@@ -602,6 +654,15 @@ export async function load(route: string, view: Overview, signal: AbortSignal): 
   if (kind === "passes") {
     check(view.state === "ready", "INDEXER_NOT_READY")
     return {candidates: await candidates(path.split("/").slice(1), page, signal)}
+  }
+  if (path === "trends" && !page) {
+    try {
+      return {trends: await trends(signal, view)}
+    } catch (error) {
+      const issue = codeOf(error)
+      if (issue === "NOT_FOUND") throw new ReadError("TRENDS_UNSUPPORTED")
+      throw error
+    }
   }
   if (path === "economics" && !page) return {}
   if (kind === "pass" && id && !page) {

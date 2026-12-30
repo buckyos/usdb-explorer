@@ -42,6 +42,7 @@ M3.4 的[个人收藏](m2.md#个人收藏)独立于下表。网站没有对应�
 | `transaction-internal-transactions` * | `hash`、分页 | `/api/v2/transactions/{hash}/internal-transactions` | 指定父交易中的调用 |
 | `passes` | 可选 `height,state,cursor` | `/api/usdb/v1/passes` | 当前或历史标准候选集 |
 | `pass` | `id`，可选 `height,state` | `/api/usdb/v1/passes/{id}` | 经济属性、铭文关系 |
+| `trends` | 无 | `/api/usdb/v1/trends` | [最近最多 120 个连续区块](trends.md)及实际覆盖信息 |
 | `economics` | `ref` | `/api/usdb/v1/blocks/{ref}/economics` | 绑定区块的经济报告 |
 
 参数按操作独立校验。`block` 的 `ref` 允许规范无符号十进制 uint64 区块高度或小写 `0x` 加 64 位十六进制哈希。`block-transactions` 和 `economics` 只允许区块哈希。`address` 为 `0x` 加 40 位十六进制。`id` 为小写 64 位十六进制、`i` 和规范十进制 uint32 序号。十进制除零本身不得有前导零。按参数编码，禁止拼接原始查询串或服务返回的 URL。查询当前矿工证仅传 `id`，历史查询必须同时指定 `height` 和 `state`，分别为 uint32 BTC 高度及不带 `0x` 的 64 位小写系统状态 ID。客户端还须把返回的快照 ID 与所选区块核对。

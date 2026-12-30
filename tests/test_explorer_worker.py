@@ -20,7 +20,7 @@ from common.explorer_client import (
     ACCOUNTS, RANKED, RANK_CURSOR, ADDRESS_CALLS, CALLS, TX_CALLS, TRACE, CALL, CALL_CURSOR,
     ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
     CANDIDATES, PASSES, PINNED, LAST, LAST_PAGE, ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
-    cookie, local_tls, running, source,
+    TRENDS, trend_sample, cookie, local_tls, running, source,
 )
 import favorites
 import main as worker
@@ -171,6 +171,40 @@ class PolicyTest(unittest.TestCase):
                 read(**changes)
         zero = dict(REPORT["amounts"], fees_atoms="0", miner_fees_atoms="0", dao_fees_atoms="0")
         self.assertEqual(read(transactions=[], amounts=zero)["transactions"], [])
+
+    def test_trend_projection(self):
+        self.assertEqual(source.request_path(PREFIX + "trends")[-1], TRENDS)
+        for suffix in ("?limit=120", "?height=1", "/1", "?", "?cursor=abc"):
+            with self.assertRaises(source.Fault):
+                source.request_path(PREFIX + "trends" + suffix)
+
+        def read(data):
+            return source.trend_page(data, HEAD["chain"], HEAD["explorer"], NETWORK)
+
+        self.assertEqual(read(trend_sample())["items"][0]["amounts"], REPORT["amounts"])
+        self.assertEqual(read(trend_sample(1))["status"], "collecting")
+        for invalid in (dict(height="154516"), dict(timestamp=1), dict(timestamp=HEAD["chain"]["timestamp"]),
+                        dict(hash=TX), dict(parent_hash=HASH), dict(transactions=True), dict(failed=3),
+                        dict(gas_used="-1"), dict(transactions=0), dict(amounts=REPORT["amounts"])):
+            data = trend_sample(3)
+            data["items"][1].update(invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(source.Fault):
+                read(data)
+        for key in REPORT["amounts"]:
+            data = trend_sample(3)
+            data["items"][0]["amounts"][key] = "999"
+            with self.assertRaises(source.Fault):
+                read(data)
+        for data in (trend_sample(0), trend_sample(121), dict(trend_sample(1), status="ready"),
+                     dict(trend_sample(1), status="partial", issue="unexpected")):
+            with self.assertRaises(source.Fault):
+                read(data)
+        data = trend_sample(3)
+        with self.assertRaisesRegex(source.Fault, "RECHECK_HEAD"):
+            source.trend_page(data, dict(HEAD["chain"], height="154515"), HEAD["explorer"], NETWORK)
+        data["items"][0]["hash"] = TX
+        with self.assertRaisesRegex(source.Fault, "CHAIN_CONFLICT"):
+            read(data)
 
     def test_chain_routes_and_continuations(self):
         for operation, target in (("accounts", ACCOUNTS), ("internal-transactions", CALLS),
@@ -418,6 +452,17 @@ class IntegrationTest(unittest.TestCase):
             self.assertTrue(set(headers) <= {"Host", "Accept", "Accept-Encoding", "Connection"})
         self.verify.side_effect = [True, False]
         self.assertEqual(self.call("blocks"), (401, {"error": {"code": "LOGIN_REQUIRED", "retryable": False}}))
+
+    def test_trends_are_a_single_public_read(self):
+        with patch.dict(self.upstream.data, {"/api/usdb/v1/overview": dict(HEAD, explorer=dict(status="unavailable"))}):
+            status, data = self.call("trends")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["items"]), 120)
+        self.assertNotIn("never-forward", json.dumps(data))
+        self.assertEqual([request[0] for request in self.upstream.seen], ["/api/usdb/v1/overview", TRENDS])
+        for code in ("TRENDS_DISABLED", "TRENDS_EMPTY", "TRENDS_UNAVAILABLE"):
+            with patch.dict(self.upstream.data, {TRENDS: (503, {"error": {"code": code}})}):
+                self.assertEqual(self.call("trends")[1]["error"]["code"], code)
 
     def test_chain_lists_and_field_projection(self):
         for op, cursor, target in (("accounts", RANK_CURSOR, ACCOUNTS), ("internal-transactions", CALL_CURSOR, CALLS),
@@ -686,6 +731,8 @@ main.main()
         self.app.tokens = 24
         self.review_chain_lists(page, requests, mode, folder)
         self.app.tokens = 24
+        self.review_trends(page, requests, mode, folder)
+        self.app.tokens = 24
         self.review_favorites(page, requests, mode, folder, proxy)
         self.app.tokens = 24
         if mode == "app":
@@ -707,6 +754,77 @@ main.main()
             self.verify.return_value = True
         context.close()
         self.assertEqual(errors, [])
+
+    def review_trends(self, page, requests, mode, folder):
+        nav = page.locator("nav")
+        start = len(requests)
+        nav.get_by_role("button", name="区块链").click()
+        nav.get_by_text("统计与趋势", exact=True).click()
+        page.get_by_text("覆盖 24 / 24 块", exact=True).wait_for()
+        page.get_by_text("平均出块间隔 5.00 秒", exact=True).wait_for()
+        self.assertTrue(page.url.endswith("/trends"))
+        self.assertIn("9,007,199,254.741993000000000001 USDB", page.locator(".trends").inner_text())
+        self.assertEqual(page.locator(".trend-totals b").first.inner_text(), "≈ 0.02808")
+        page.get_by_text("0.028080000000000024 USDB", exact=True).wait_for()
+        self.assertEqual(page.locator(".trend-totals b").nth(2).inner_text(), "60")
+        self.assertEqual(page.locator(".trend-totals b").nth(3).inner_text(), "1,260,000")
+        page.locator(".trend-totals button").nth(1).click()
+        page.get_by_text("每块交易手续费", exact=True).wait_for()
+        page.get_by_role("button", name="定位峰值 #154,512").click()
+        self.assertEqual(page.get_by_role("slider").input_value(), "19")
+        page.get_by_role("slider").press("End")
+        page.get_by_role("slider").press("ArrowLeft")
+        self.assertEqual(page.locator(".trend-position a").get_attribute("title"), BLOCK["parent_hash"])
+        page.get_by_role("button", name="后一个统计区块").click()
+        self.assertTrue(page.get_by_text("核对本块经济").get_attribute("href").endswith(HASH))
+        for size in (60, 120, 24):
+            page.get_by_role("button", name=f"{size} 块", exact=True).click()
+            self.assertEqual(page.locator(".plot svg g").count(), size)
+        self.assertFalse(any("economics" in path for path in requests[start:]))
+        self.assertEqual(sum(path.endswith("/trends") for path in requests[start:]), 1)
+        for width in (1280, 921, 538, 320):
+            page.set_viewport_size({"width": width, "height": 850})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder:
+                page.screenshot(path=str(Path(folder) / f"{mode}-trends-{width}.png"), full_page=True)
+        data = self.upstream.data
+        refresh = page.get_by_text("刷新", exact=True)
+        with patch.dict(data, {TRENDS: dict(trend_sample(3), status="partial", issue="ECONOMICS_HISTORY_UNAVAILABLE")}):
+            refresh.click()
+            page.get_by_text("仅统计已有的 3 个连续区块", exact=False).wait_for()
+            self.assertEqual(page.locator(".plot svg g").count(), 3)
+        with patch.dict(data, {TRENDS: trend_sample(1)}):
+            refresh.click()
+            page.get_by_text("仅有一个区块", exact=True).wait_for()
+            self.assertTrue(page.get_by_role("slider").is_disabled())
+        zeros = trend_sample(3)
+        for row in zeros["items"]:
+            row.update(transactions=0, failed=0, gas_used="0")
+            row["amounts"].update(fees_atoms="0", miner_fees_atoms="0", dao_fees_atoms="0")
+        with patch.dict(data, {TRENDS: zeros}):
+            refresh.click()
+            page.get_by_text("覆盖 3 / 24 块", exact=True).wait_for()
+            page.locator(".trend-totals button").nth(1).click()
+            page.get_by_text("所选区块的交易手续费均为 0。", exact=True).wait_for()
+        bad = trend_sample(3)
+        bad["items"][1]["hash"] = TX
+        with patch.dict(data, {TRENDS: bad}):
+            refresh.click()
+            page.get_by_text("历史状态不匹配", exact=False).wait_for()
+            self.assertEqual(page.locator(".plot").count(), 0)
+        self.app.tokens = 24
+        for status, code, message in ((404, "NOT_FOUND", "没有提供统计接口"),
+                                      (503, "TRENDS_DISABLED", "未启用统计采样"),
+                                      (409, "STATE_CHANGED", "历史状态不匹配")):
+            with patch.dict(data, {TRENDS: (status, {"error": {"code": code}})}):
+                refresh.click()
+                page.get_by_text(message, exact=False).wait_for()
+                self.assertEqual(page.locator(".plot").count(), 0)
+        page.get_by_text("查询单块经济", exact=True).click()
+        page.locator("main").get_by_text("统计与趋势", exact=True).click()
+        page.get_by_text("核对本块经济", exact=True).click()
+        page.get_by_text("分账已核对", exact=True).wait_for()
+        self.assertIn("economics/" + HASH, page.url)
 
     def review_favorites(self, page, requests, mode, folder, proxy):
         def button(name):

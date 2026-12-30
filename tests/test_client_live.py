@@ -66,6 +66,26 @@ class RecordedTestnet(unittest.TestCase):
 
 
 @unittest.skipUnless(ORIGIN, "requires a designated live Explorer")
+@unittest.skipUnless(os.getenv("EXPLORER_LIVE_TRENDS") == "1", "requires an enabled trend sampler")
+class LiveTrends(unittest.TestCase):
+    def test_trends(self):
+        # A quiet testnet may have no transactions, so this check is independent of LiveExplorer.
+        live = Live(ORIGIN)
+        data = live.read("/api/usdb/v1/trends")
+        head = live.head()
+        page = source.trend_page(data, head["chain"], head["explorer"], NETWORK)
+        self.assertGreaterEqual(len(page["items"]), 2)
+        latest = page["items"][0]
+        report = source.economics(live.read("/api/usdb/v1/blocks/" + latest["hash"] + "/economics"),
+                                  latest["hash"], POLICY)["economics"]
+        self.assertEqual(latest["amounts"], report["amounts"])
+        self.assertEqual(latest["height"], report["block_number"])
+        self.assertEqual(latest["transactions"], len(report["transactions"]))
+        self.assertEqual(latest["failed"], sum(tx["status"] == 0 for tx in report["transactions"]))
+        self.assertEqual(int(latest["gas_used"]), sum(int(tx["gas_used"]) for tx in report["transactions"]))
+
+
+@unittest.skipUnless(ORIGIN, "requires a designated live Explorer")
 class LiveExplorer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -62,6 +62,22 @@ class PublicServicesTests(unittest.TestCase):
         for forbidden in ("node.env", "usdb-indexer", "archive-data"):
             self.assertNotIn(forbidden, json.dumps(doc))
 
+    def test_trends_are_explicit_and_independent_of_anchors(self):
+        self.assertNotIn("USDB_TRENDS", self.prepare()["services"]["gateway"]["environment"])
+        for invalid in (None, True, {}, {"enabled": 1}, {"enabled": True, "interval": 0}):
+            self.config["trends"] = invalid
+            self.save()
+            with self.assertRaises(ValueError):
+                CONFIG.load_config(self.input, KIT)
+        self.config["trends"] = {"enabled": True}
+        self.state = self.root / "trend-state"
+        doc = self.prepare()
+        self.assertEqual(doc["services"]["gateway"]["environment"]["USDB_TRENDS"], "1")
+        self.assertNotIn("anchor-data", doc["volumes"])
+        for name, service in doc["services"].items():
+            if name != "gateway":
+                self.assertNotIn("USDB_TRENDS", json.dumps(service))
+
     def test_private_anchor_volume_and_bitcoin_relay(self):
         secret = self.root / "bitcoin.auth"
         secret.write_text("reader:dummy-secret")

@@ -118,8 +118,8 @@ def request_path(target):
     """Map a validated operation to an upstream path with a fixed parameter set."""
     require(len(target) <= (5100 if target.startswith(PREFIX + "passes?") else 768) and target.startswith(PREFIX), "NOT_FOUND", 404)
     operation, sep, query = target[len(PREFIX):].partition("?")
-    if operation == "overview" and not sep:
-        return operation, "", "/api/usdb/v1/overview"
+    if operation in ("overview", "trends") and not sep:
+        return operation, "", "/api/usdb/v1/" + operation
     require(not sep or query, "INVALID_QUERY", 400)
     try:
         pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8)
@@ -252,6 +252,7 @@ def fetch(host, port, path):
                             "ECONOMICS_POLICY_UNSUPPORTED", "ECONOMICS_REPLAY_LIMIT",
                             "INDEXER_NETWORK_MISMATCH", "CHAIN_IDENTITY_UNAVAILABLE", "BUSY",
                             "ANCHOR_INDEX_DISABLED", "ANCHOR_INDEX_NOT_READY", "ANCHOR_NOT_FOUND",
+                            "TRENDS_DISABLED", "TRENDS_UNAVAILABLE", "TRENDS_EMPTY",
                             "BITCOIN_UNAVAILABLE", "BITCOIN_NOT_READY"):
                     raise Fault(code, response.status)
             if response.status == 404:
@@ -650,6 +651,7 @@ class Source:
         self.lock = threading.Lock()
         self.expiry = 0
         self.index = None
+        self.head = None
         self.generation = 0
 
     def read(self, target):
@@ -666,17 +668,20 @@ class Source:
                     require(int(data["explorer"]["height"]) <= int(data["chain"]["height"]),
                             "RECHECK_HEAD", 503)
                 self.index = data["explorer"]
+                self.head = data["chain"]
                 self.expiry = time.monotonic() + 5
                 if operation == "overview":
                     return data
-            index = self.index
+            index, head = self.index, self.head
             generation = self.generation
-            if operation not in ("economics", "pass", "passes", "history", "bitcoin"):
+            if operation not in ("economics", "pass", "passes", "history", "bitcoin", "trends"):
                 require(index["status"] == "ready", "INDEX_UNAVAILABLE", 503)
         finally:
             self.lock.release()
         data = fetch(self.host, self.port, path)
-        if operation == "bitcoin":
+        if operation == "trends":
+            result = trend_page(data, head, index, self.network)
+        elif operation == "bitcoin":
             result = bitcoin_page(data, value, path, self.network)
         elif operation == "history":
             result = event_page(data, value, path, self.network)
@@ -712,9 +717,62 @@ class Source:
                 require(row["height"] != index["height"] or row["hash"] == index["hash"],
                         "CHAIN_CONFLICT", 409)
         # A newer identity failure or fork must invalidate concurrent reads.
-        require(self.generation == generation or (self.expiry > time.monotonic() and self.index == index),
+        require(self.generation == generation or (self.expiry > time.monotonic() and self.index == index
+                                                  and (operation != "trends" or self.head == head)),
                 "RECHECK_HEAD", 503)
         return result
+
+
+TREND_ISSUES = ("ECONOMICS_HISTORY_UNAVAILABLE", "ECONOMICS_NODE_UPGRADE_REQUIRED",
+                "ECONOMICS_POLICY_UNSUPPORTED", "ECONOMICS_REPLAY_LIMIT", "ECONOMICS_VERIFICATION_FAILED",
+                "ECONOMICS_TIMEOUT", "BUSY", "TRENDS_UNAVAILABLE")
+
+
+def trend_page(data, head, indexed, network):
+    """Project one contiguous suffix without requesting individual block reports."""
+    status, rows = data.get("status"), data.get("items")
+    require(data.get("schema_version") == SCHEMA and status in ("ready", "collecting", "partial"))
+    require(type(rows) is list and 0 < len(rows) <= 120)
+    result = dict(schema_version=SCHEMA, updated_at=timestamp(data.get("updated_at")), status=status, items=[])
+    if status == "partial":
+        require(data.get("issue") in TREND_ISSUES)
+        result["issue"] = data["issue"]
+    else:
+        require("issue" not in data)
+    seen = set()
+    for raw in rows:
+        require(type(raw) is dict and type(raw.get("amounts")) is dict)
+        require(all(type(raw.get(k)) is str for k in ("height", "timestamp", "gas_used")))
+        height = decimal(raw["height"])
+        stamp, gas = decimal(raw["timestamp"]), decimal(raw["gas_used"])
+        block, parent = identifier(raw.get("hash")), identifier(raw.get("parent_hash"))
+        count, failed = raw.get("transactions"), raw.get("failed")
+        require(type(count) is int and type(failed) is int and 0 <= failed <= count <= 2000)
+        require(0 < int(height) and int(stamp) <= 253402300799 and block not in seen)
+        seen.add(block)
+        require(parent not in seen and block != network["genesis_hash"] and
+                (height == "1") == (parent == network["genesis_hash"]))
+        require(int(height) <= int(head["height"]), "RECHECK_HEAD", 503)
+        require(height != head["height"] or stamp == head["timestamp"], "CHAIN_CONFLICT", 409)
+        for snapshot in (head, indexed):
+            require(snapshot.get("height") != height or snapshot["hash"] == block, "CHAIN_CONFLICT", 409)
+        keys = ("issued_before_atoms", "issued_after_atoms", "emission_atoms", "miner_emission_atoms",
+                "fees_atoms", "miner_fees_atoms", "dao_fees_atoms")
+        require(all(type(raw["amounts"].get(k)) is str for k in keys))
+        amounts = {k: decimal(raw["amounts"][k], 256) for k in keys}
+        require(int(amounts["issued_before_atoms"]) + int(amounts["emission_atoms"]) == int(amounts["issued_after_atoms"])
+                and amounts["miner_emission_atoms"] == amounts["emission_atoms"]
+                and int(amounts["miner_fees_atoms"]) + int(amounts["dao_fees_atoms"]) == int(amounts["fees_atoms"])
+                and (count or (gas == "0" and amounts["fees_atoms"] == "0")))
+        if result["items"]:
+            newer = result["items"][-1]
+            require(int(newer["height"]) == int(height)+1 and newer["parent_hash"] == block and
+                    int(newer["timestamp"]) > int(stamp) and newer["amounts"]["issued_before_atoms"] ==
+                    amounts["issued_after_atoms"], "STATE_CHANGED", 409)
+        result["items"].append(dict(height=height, timestamp=stamp, hash=block, parent_hash=parent,
+                                    transactions=count, failed=failed, gas_used=gas, amounts=amounts))
+    require((status == "ready") == (len(rows) == 120 or result["items"][-1]["height"] == "1"))
+    return result
 
 
 def coverage(raw):

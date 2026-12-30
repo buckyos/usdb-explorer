@@ -16,11 +16,14 @@ See [Faucet API](faucet-api.md) and [operator handbook](handbook/faucet.md).
 | `/overview` | none | Public wallet/network identity, USDB head, Blockscout indexed height and indexer readiness |
 | `/passes` | optional `height`, `state`, `cursor` | Active Standard candidates, total, exact external state, next cursor |
 | `/passes/{inscription_id}` | optional `height`, `state` | Pass profile and inscription relations from one external state |
+| `/trends` | none | Up to 120 consecutive verified blocks, newest first, from the optional in-memory sampler |
 | `/blocks/{ref}/economics` | none | Validated economics report for a canonical USDB block |
 | `/bitcoin/blocks/{ref}` | optional `cursor` | Bitcoin block, USDB reference count, covered range and up to 25 canonical USDB blocks |
 | `/passes/{inscription_id}/history` | required `height,state`, optional `cursor` | Pinned lifecycle events ordered by descending BTC height and event ID |
 
 The [optional anchor index](client/anchor-index.md) adds `overview.anchors` and the last two routes. A missing summary means the extension is disabled or unavailable on that gateway version. A configured Bitcoin Core supplies the optional mainnet tip and block headers. Without Core, search is limited to historically matched bindings. Missing evidence never means zero references. Bitcoin references use uint32 heights or 64 lowercase hex digits without a prefix. Follow `next_cursor` using the returned `bitcoin_hash`. Its coverage ends at the pinned USDB hash. Pass events require the original height and system state on every page. Check the returned snapshot and Bitcoin hash against the selected profile. Discard the page on `STATE_CHANGED`.
+
+The [trend sampler](client/trends.md) is disabled by default. `GET /api/usdb/v1/trends` returns `updated_at`, `status` and nonempty `items`. Each item contains decimal strings `height`, `timestamp` and `gas_used`, canonical `hash` and `parent_hash`, numeric `transactions` and `failed` counts and the seven decimal atom strings from the block report's `amounts`. The first item is the checked tip. `ready` covers 120 blocks or reaches height one, `collecting` is a partial backfill, and `partial` stops before an unavailable block with a safe `issue` code. Never extrapolate missing values. Readers recheck the sampled tip without starting economic replay. Discard the window on a fork. The endpoint never accepts a custom range or RPC parameters.
 
 USDB block references are canonical decimal uint64 heights or lowercase `0x` hashes
 with 64 hex digits. The `economics` object uses `usdb-block-economics:v1`.
@@ -79,7 +82,7 @@ They never include upstream endpoint URLs, RPC messages or `error.data`.
 | 409 | `STATE_CHANGED`, `BLOCK_NOT_CANONICAL` |
 | 429 | `RATE_LIMITED` |
 | 502 | `INVALID_UPSTREAM_RESPONSE` |
-| 503 | `INDEXER_NOT_CONFIGURED`, `INDEXER_NOT_READY`, `INDEXER_INCOMPATIBLE`, `INDEXER_NETWORK_MISMATCH`, `HISTORY_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, `CHAIN_IDENTITY_UNAVAILABLE`, `ECONOMICS_NODE_UPGRADE_REQUIRED`, `BUSY` |
+| 503 | `TRENDS_DISABLED`, `TRENDS_EMPTY`, `TRENDS_UNAVAILABLE`, `INDEXER_NOT_CONFIGURED`, `INDEXER_NOT_READY`, `INDEXER_INCOMPATIBLE`, `INDEXER_NETWORK_MISMATCH`, `HISTORY_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, `CHAIN_IDENTITY_UNAVAILABLE`, `ECONOMICS_NODE_UPGRADE_REQUIRED`, `BUSY` |
 
 Public routing is the existing bundled/external Nginx `/api/` route. The local
 `/indexer` route exists only on the private socket relay; no host/public indexer

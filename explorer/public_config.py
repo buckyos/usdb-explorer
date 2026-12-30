@@ -95,7 +95,7 @@ def ipv6_binding(value, exposure):
 def load_config(path, kit):
     """Normalize one private configuration without reading a node installation."""
     value = read_json(path)
-    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors"})
+    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors", "trends"})
     if value.get("sourcedao_url"):
         endpoint(value["sourcedao_url"], origin=True)
         value["sourcedao_url"] = value["sourcedao_url"].rstrip("/")
@@ -137,6 +137,11 @@ def load_config(path, kit):
         indexer = endpoint(rpc["indexer_url"])
         if rpc["mode"] == "local-node" and (indexer.scheme != "http" or indexer.hostname not in {"127.0.0.1", "localhost", "::1"}):
             raise ValueError("local-node indexer_url must use an HTTP loopback endpoint")
+    if "trends" in value:
+        trends = value["trends"]
+        fields(trends, {"enabled"})
+        if type(trends["enabled"]) is not bool or (trends["enabled"] and value["network"] != "usdb-testnet-v1"):
+            raise ValueError("trends.enabled requires a boolean and testnet-v1 when enabled")
     if "anchors" in value:
         anchors = value["anchors"]
         fields(anchors, {"enabled"}, {"bitcoin_url", "auth_file"})
@@ -436,6 +441,8 @@ def compose_document(config, identity, lock, root):
     document = {"name": config["deployment_id"], "services": services,
             "networks": {"database": {"internal": True}, "app": {}},
             "volumes": {"postgres-data": {"labels": database_labels}, "backend-data": {}}}
+    if config.get("trends", {}).get("enabled"):
+        services["gateway"]["environment"]["USDB_TRENDS"] = "1"
     anchors = config.get("anchors", {})
     if anchors.get("enabled"):
         gateway = services["gateway"]

@@ -56,6 +56,7 @@ type blockEconomicReport struct {
 	Transactions []economicTransaction `json:"transactions"`
 }
 type economicsBlock struct {
+	Timestamp    string   `json:"timestamp"`
 	Number       string   `json:"number"`
 	Hash         string   `json:"hash"`
 	Parent       string   `json:"parentHash"`
@@ -156,6 +157,11 @@ func (r blockEconomicReport) valid(g *gateway, block economicsBlock) bool {
 }
 
 func (g *gateway) blockEconomics(ctx context.Context, ref string) (*blockEconomicReport, error) {
+	report, _, err := g.verifyEconomics(ctx, ref)
+	return report, err
+}
+
+func (g *gateway) verifyEconomics(ctx context.Context, ref string) (*blockEconomicReport, *economicsBlock, error) {
 	method, query := "eth_getBlockByHash", ref
 	if !chainHash.MatchString(ref) {
 		n, _ := strconv.ParseUint(ref, 10, 64)
@@ -163,33 +169,33 @@ func (g *gateway) blockEconomics(ctx context.Context, ref string) (*blockEconomi
 	}
 	var block *economicsBlock
 	if err := g.readRPCValue(ctx, method, []any{query, false}, &block, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if block == nil {
-		return nil, &publicFailure{404, "BLOCK_NOT_FOUND"}
+		return nil, nil, &publicFailure{404, "BLOCK_NOT_FOUND"}
 	}
 	if !chainHash.MatchString(block.Hash) || (method == "eth_getBlockByHash" && block.Hash != ref) || (method == "eth_getBlockByNumber" && block.Number != query) {
-		return nil, invalidResponse()
+		return nil, nil, invalidResponse()
 	}
 	var report blockEconomicReport
 	if err := g.rpcValue(ctx, "eth_getUSDBBlockEconomics", []any{block.Hash}, &report); err != nil {
 		var failure *publicFailure
 		if errors.As(err, &failure) && failure.code == "INDEXER_INCOMPATIBLE" {
-			return nil, &publicFailure{503, "ECONOMICS_NODE_UPGRADE_REQUIRED"}
+			return nil, nil, &publicFailure{503, "ECONOMICS_NODE_UPGRADE_REQUIRED"}
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if !report.valid(g, *block) {
-		return nil, invalidResponse()
+		return nil, nil, invalidResponse()
 	}
 	var canonical struct {
 		Hash string `json:"hash"`
 	}
 	if err := g.rpcValue(ctx, "eth_getBlockByNumber", []any{block.Number, false}, &canonical); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if canonical.Hash != block.Hash {
-		return nil, &publicFailure{409, "BLOCK_NOT_CANONICAL"}
+		return nil, nil, &publicFailure{409, "BLOCK_NOT_CANONICAL"}
 	}
-	return &report, nil
+	return &report, block, nil
 }

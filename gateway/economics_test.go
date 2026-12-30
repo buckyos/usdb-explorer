@@ -11,6 +11,11 @@ import (
 // economicsFixture exercises the actual HTTP/RPC boundary; no sibling checkout is required.
 func economicsFixture(t *testing.T, mutate func(string, []json.RawMessage, map[string]any)) *gateway {
 	t.Helper()
+	return economicsChainFixture(t, func(ref string) bool { return ref == "0x"+strings.Repeat("a", 64) }, mutate)
+}
+
+func economicsChainFixture(t *testing.T, resolved func(string) bool, mutate func(string, []json.RawMessage, map[string]any)) *gateway {
+	t.Helper()
 	hash := "0x" + strings.Repeat("a", 64)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -29,7 +34,8 @@ func economicsFixture(t *testing.T, mutate func(string, []json.RawMessage, map[s
 			result = map[string]any{"number": "0x6", "hash": hash, "parentHash": hash, "stateRoot": hash, "receiptsRoot": hash,
 				"miner": "0x" + strings.Repeat("1", 40), "gasUsed": "0x5208", "transactions": []string{hash}}
 		case "eth_getUSDBBlockEconomics":
-			if string(request.Params[0]) != `"`+hash+`"` {
+			var ref string
+			if len(request.Params) != 1 || json.Unmarshal(request.Params[0], &ref) != nil || !resolved(ref) {
 				t.Error("RPC must use resolved block hash")
 			}
 			result = blockEconomicReport{Schema: economicsSchema, Status: "verified", Hash: hash, Number: "6", Parent: hash, Root: hash, Receipts: hash,

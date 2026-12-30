@@ -5,6 +5,7 @@ import { app, address, hash, height, identity, load, overview, passId, ReadError
   type Block, type Detail, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
 import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
 import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
+import {Trends} from "./trends"
 import {ChainLists, callsLink} from "./lists"
 import {Favorites, Follow} from "./favorites"
 import logo from "../../frontend/overlay/public/assets/usdb/logo.png"
@@ -33,6 +34,10 @@ const messages: Record<string, string> = {
   BLOCK_NOT_CANONICAL: "区块已不在规范链上，请按高度重新查询。",
   STATE_CHANGED: "历史状态不匹配，已撤下关联。请从第一页重新查询。",
   ANCHOR_INDEX_NOT_READY: "双链索引正在核对，请稍后再查。",
+  TRENDS_DISABLED: "当前数据源未启用统计采样，仍可按区块查询经济报告。",
+  TRENDS_UNSUPPORTED: "当前数据源没有提供统计接口，仍可按区块查询经济报告。",
+  TRENDS_EMPTY: "目前只有创世块，尚无可统计的出块记录。",
+  TRENDS_UNAVAILABLE: "统计样本暂不可用或已过期，请稍后刷新。",
   ANCHOR_INDEX_DISABLED: "此来源未启用双链索引。",
   ANCHOR_NOT_FOUND: "当前索引未找到已核对的关联。回填或历史状态缺失时，仍可能有引用。",
   BITCOIN_UNAVAILABLE: "Bitcoin 数据源暂时不可用，无法核对区块。",
@@ -118,7 +123,7 @@ function useReader(route: string) {
         const code = error instanceof ReadError ? error.message : "SOURCE_UNAVAILABLE"
         set({route, code, source})
         window.clearTimeout(expiry)
-        if (!["SOURCE_UNAVAILABLE", "AUTH_UNAVAILABLE", "RECHECK_HEAD", "RATE_LIMITED", "INDEX_UNAVAILABLE", "BUSY"].includes(code)) return
+        if (!["SOURCE_UNAVAILABLE", "AUTH_UNAVAILABLE", "RECHECK_HEAD", "RATE_LIMITED", "INDEX_UNAVAILABLE", "BUSY", "TRENDS_UNAVAILABLE", "TRENDS_EMPTY"].includes(code)) return
         delay = Math.min(120000, delay * 2)
       }
       // Historical replay is explicitly requested, never part of regular polling.
@@ -411,6 +416,7 @@ function ChainPage({data, route}: {data: Data, route: string}) {
         ["矿工证索引", "已提交的 Bitcoin 历史状态高度"], ["锚点复用年龄", "连续引用相同锚点的 USDB 子块数，首次使用为 0。"]]}/>
     </Panel>}
     {page.partial && <p className="warning">部分查询失败，仅展示已核对的匹配记录。</p>}
+    {page.trends && <Trends data={page.trends} view={view} message={message}/>}
     {(page.accounts || page.calls) && <ChainLists page={page} route={route} view={view}/>}
     {page.bitcoin && <BitcoinDetail data={page.bitcoin} route={route} head={view.head}/>}
     {page.events && <PassEvents data={page.events} route={route}/>}
@@ -501,6 +507,7 @@ function Explorer() {
             <a href={prefix + route.split("/").slice(0, 2).join("/")}>返回详情</a>}
           {active === "bitcoin" && <a href={prefix+"bitcoin"}>返回 Bitcoin 查询</a>}
           {active === "passes" && route !== "passes" && <a href={prefix+"passes"}>返回矿工证中心</a>}
+          {active === "trends" && <a href={prefix+"economics"}>查询单块经济</a>}
           {active === "economics" && <a href={prefix+"economics"}>返回区块经济</a>}
           <button onClick={retry}>重新查询</button></section></> :
         state.data ? <ChainPage data={state.data} route={route}/> : <p className="empty" role="status">正在核对网络与索引…</p>}

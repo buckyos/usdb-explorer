@@ -424,3 +424,62 @@ nav a > .lucide-star { color: currentColor; width: 16px }
   nav a, .nav-group button { padding-inline: 2px }
   .saved-actions button { font-size: 13px }
 }
+
+/* Rolling, verified block metrics */
+.trends .list-head { display: flex; flex-wrap: wrap; margin-bottom: 12px }
+.trend-range, .windows, .trend-totals span, .trend-detail, .trend-position, .plot-axis, .trend-split {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.trend-range, .plot-axis, .trend-detail, .trend-split { justify-content: space-between }
+.trend-range, .plot-axis, .trend-split { color: var(--muted); font-size: 13px }
+.windows { padding: 4px; background: #e7ebf8; border-radius: 12px; gap: 3px }
+.windows button { padding: 4px 17px; border-radius: 9px; color: var(--muted) }
+.windows button[aria-pressed=true] { color: var(--accent); background: white; font-weight: 600; box-shadow: 0 2px 5px #22327014 }
+.trend-totals { margin: 16px 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px }
+.trend-totals button { display: block; text-align: left; padding: 16px 18px; background: white; border: 1px solid var(--edge);
+  border-radius: 15px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.4 }
+.trend-totals button[aria-pressed=true] { border-color: #7285eb; background: var(--tint); color: var(--accent) }
+.trend-totals button:hover:not(:disabled) { text-decoration: none; border-color: #7285eb }
+.trend-totals b { font-size: 21px; color: var(--ink); display: block; margin: 9px 0 }
+.trend-totals button[aria-pressed=true] b { color: var(--accent) }
+.trends .section > span { color: var(--muted) }
+.plot-zero { position: absolute; inset: 46% 0 auto; text-align: center; pointer-events: none }
+.plot { position: relative; border-top: 1px solid var(--edge); padding-top: 8px; color: var(--accent) }
+.plot-axis { min-height: 32px; overflow-wrap: anywhere }
+.plot > svg { display: block; width: 100%; height: 200px; cursor: crosshair; margin-top: 10px; stroke: none }
+.plot line { stroke: #e6ebf5; stroke-width: 1 }
+.plot rect.bar-value { fill: #91a3f5 }
+.plot rect.cursor { fill: #e6ebff }
+.plot rect.highlight { fill: var(--accent) }
+.plot input { width: 100%; margin: 7px 0 0; accent-color: var(--accent); cursor: pointer; display: block; height: 18px }
+.trend-detail { border-radius: 12px; background: var(--paper); padding: 10px 15px; margin: 12px 0; overflow-wrap: anywhere }
+.trend-position button { background: white; padding: 0 8px; border: 1px solid var(--edge); border-radius: 10px }
+.trend-position button:disabled { cursor: default; color: #99a9c4 }
+.trend-position a { font-weight: 600 }
+.trend-detail > div:nth-child(2) { text-align: center }
+.trend-split { padding: 12px 0; border-top: 1px solid var(--edge); overflow-wrap: anywhere }
+.trend-split b { color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums }
+@media (max-width: 390px) {
+  .trend-split b { font-size: 12px; letter-spacing: -.35px }
+}
+.trends .bridge span { flex-wrap: wrap }
+@media (max-width: 920px) {
+  .trend-totals { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px }
+  .trend-detail > div:nth-child(2) { text-align: left }
+  .trends .list-head { gap: 10px }
+}
+@media (max-width: 550px) {
+  .trend-totals button { padding: 12px 9px; font-size: 12px }
+  .trend-totals b { font-size: 15px; margin: 6px 0 }
+  .trend-totals span { gap: 4px }
+  .trend-totals span svg { width: 15px }
+  .trend-totals small { font-size: 12px }
+  .trend-detail { padding: 10px }
+  .trend-detail > div:nth-child(2) { width: 100% }
+  .plot > svg { height: 150px }
+  .trends .section { flex-wrap: wrap; gap: 5px; padding-block: 10px }
+  .trends .section h2 { font-size: 15px }
+  .trends .section > span { font-size: 12px }
+  .windows { width: 100% }
+  .windows button { flex: 1; padding-inline: 6px; justify-content: center }
+}

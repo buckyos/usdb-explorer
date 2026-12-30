@@ -188,6 +188,7 @@ type bucket struct {
 	updated time.Time
 }
 type gateway struct {
+	trends                     *trendSampler
 	anchors                    *anchorIndex
 	broadcast                  *gateway
 	indexer                    *gateway
@@ -464,6 +465,15 @@ func main() {
 	s := &http.Server{Addr: ":8080", Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if enabled := os.Getenv("USDB_TRENDS"); enabled != "" {
+		if enabled != "1" || g.catalog.Bundle != "usdb-testnet-v1" || !g.catalog.valid(g) {
+			log.Fatal("Trend sampling requires testnet-v1 and USDB_TRENDS=1")
+		}
+		g.trends = new(trendSampler)
+		done := make(chan struct{})
+		go func() { defer close(done); g.trends.run(ctx, g) }()
+		defer func() { stop(); <-done }()
+	}
 	if database := os.Getenv("ANCHOR_DB"); database != "" {
 		if g.indexer == nil || g.catalog.Bundle != "usdb-testnet-v1" || g.catalog.BTCNetwork != "btc-mainnet" {
 			log.Fatal("Anchor index requires testnet-v1 and a private Indexer")

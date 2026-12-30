@@ -22,6 +22,8 @@ flowchart LR
   worker -->|经审核的 HTTPS 查询| ingress
   gateway --> indexed["Blockscout API 与索引库"]
   gateway --> usdb["USDB RPC 与私有 Indexer"]
+  gateway --> stats["可选滚动统计 · 内存最多 120 块"]
+  stats -->|串行核验| usdb
   gateway --> reverse["可选 SQLite 关联索引"]
   gateway --> core["可选 Bitcoin Core 只读入口"]
 ```
@@ -53,6 +55,8 @@ flowchart LR
 3. Worker 对远端只实现[读取操作表](api.md)。浏览器不能传 URL、请求方法、任意路径、RPC 方法或透传报头。首期只连接随包审核的公开 HTTPS 来源。校验主机名、证书和端口，禁用重定向与环境代理。拒绝私人、回环、链路本地和保留目标，解析结果在建立实际连接时仍需符合策略。自建内网源若有需求，单独设计运维授权和目标限制。
 4. 每次请求从零构造最小报头，绝不外传平台 Cookie、会话、用户标识、收藏、来源页或授权。只返回白名单 JSON 数据和受控错误，忽略上游 Cookie、重定向和可执行内容。限制响应体、并发、速率和耗时，日志只记录操作类型、来源 ID、状态和耗时。查询地址或哈希对提供数据的服务仍然可见。
 5. App 无需 USDBNode 邀请、节点授权、机密、Docker socket 或管理端口。远端查询始终只读。M3.4 的[个人收藏](m2.md#个人收藏)使用独立 Worker 本地接口，要求同源与请求防伪检查。按 Zone、App 实例、所有者和网络身份分区，不持久化查询历史。
+
+[统计与趋势](trends.md)与双链关联索引可以分别开启。采样只在远端 Gateway 进行。App 与网站只读取同一份受限数据，每次切换窗口或指标都在当前样本内完成。区块检查点失效时停止展示旧窗口。
 
 ## 一致性与故障
 

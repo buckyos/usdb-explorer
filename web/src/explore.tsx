@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react"
-import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, Search, Star, Zap} from "lucide-react"
+import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, ChartNoAxesCombined, Search, Star, Zap} from "lucide-react"
 import {bitcoinRef, hash, height, identity, passId, snapshotPath, type Candidates, type MinerPass, type Overview, type Page} from "./read"
 import {CopyValue, Panel, Info, Party, References, format, short, date, money, prefix, blockLink, anchorLink, btcLink} from "./shared"
 import {Follow} from "./favorites"
@@ -26,12 +26,13 @@ export function Navigation({active}: {active: string}) {
     <div className="nav-group" ref={menu}
       onKeyDown={e => {if (e.key === "Escape") {toggle(false); trigger.current?.focus()}}}>
       <button ref={trigger} aria-expanded={open} aria-controls="chain-menu" onClick={() => toggle(!open)}
-        className={current("blocks") || current("transactions") || current("accounts") || current("internal-transactions") ? "selected" : ""}>区块链<ChevronDown/></button>
+        className={current("blocks") || current("transactions") || current("accounts") || current("trends") || current("internal-transactions") ? "selected" : ""}>区块链<ChevronDown/></button>
       <div id="chain-menu" hidden={!open} onClick={() => toggle(false)}>
         <a href={prefix+"blocks"} aria-current={current("blocks")}><Box/>区块</a>
         <a href={prefix+"transactions"} aria-current={current("transactions")}><ArrowLeftRight/>交易</a>
         <a href={prefix+"internal-transactions"} aria-current={current("internal-transactions")}><GitBranch/>内部交易</a>
         <a href={prefix+"accounts"} aria-current={current("accounts")}><ListOrdered/>账户排行</a>
+        <a href={prefix+"trends"} aria-current={current("trends")}><ChartNoAxesCombined/>统计与趋势</a>
       </div>
     </div>
     <a href={prefix+"bitcoin"} aria-current={current("bitcoin")}><Bitcoin/>Bitcoin</a>
@@ -198,6 +199,8 @@ export function Economics({page, view, message}: {page: Page, view: Overview, me
   const block = page.details?.[0], report = page.anchor
   return <>
     <Lookup view={view}/>
+    <div className="bridge"><span><ChartNoAxesCombined/>跨块发行、手续费和网络活动</span>
+      <a href={prefix+"trends"}>统计与趋势 <ArrowRight/></a></div>
     {block?.kind === "block" ? <>
       <div className="bridge">
         <a href={blockLink(block.id)}>USDB #{format(block.height)} <ArrowRight/></a>

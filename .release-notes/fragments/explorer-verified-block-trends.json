@@ -1,0 +1,28 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-verified-block-trends",
+  "type": "added",
+  "scopes": [
+    "explorer",
+    "gateway",
+    "deployment",
+    "testing",
+    "documentation"
+  ],
+  "summary": "新版 Explorer 网站和 App 可查看近期区块的增发、手续费和网络活动趋势",
+  "details": [
+    "从区块链菜单或经济页打开统计与趋势，切换最近 24、60 或 120 块。可查看交易笔数、失败交易、Gas、平均出块间隔与实际分账，选中单块后按哈希核对。",
+    "网关可选在后台串行核验单块报告，内存保留最近最多 120 个连续区块。重启后重新积累样本，缺口处明确标注覆盖范围，检查点失效时撤下旧窗口。",
+    "默认关闭采样。浏览器和 App 切换统计窗口不触发批量重放，旧网关仍可继续单块查询。"
+  ],
+  "operator_actions": [
+    "如需启用，在支持单块经济核验的测试网 Explorer 源配置中设置 trends.enabled 为 true，按部署流程执行 down、prepare --replace、preflight、up 和 check。另查 /api/usdb/v1/trends 的实际覆盖范围。回退旧版本前移除 trends 配置。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

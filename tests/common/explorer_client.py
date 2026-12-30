@@ -126,6 +126,28 @@ TRACE = [dict(CALL, index=3, block_index=3, type="delegatecall", success=False, 
 CALL_CURSOR = dict(block_number=154516, transaction_index=0, index=2, items_count=2)
 
 
+TRENDS = "/api/usdb/v1/trends"
+
+
+def trend_sample(length=120):
+    items = []
+    after = int(REPORT["amounts"]["issued_after_atoms"])
+    ids = [HASH, PARENT] + [f"0x{i:064x}" for i in range(2, length+1)]
+    for i in range(length):
+        emission = 1000000000000001 + ((i * 17) % 9)*40000000000000
+        count = (1+i*7) % 6
+        fee = count * 21000000000000
+        amounts = dict(issued_after_atoms=str(after), issued_before_atoms=str(after-emission),
+                       emission_atoms=str(emission), miner_emission_atoms=str(emission),
+                       fees_atoms=str(fee), miner_fees_atoms=str(fee*4//5), dao_fees_atoms=str(fee//5))
+        items.append(dict(height=str(154516-i), hash=ids[i], parent_hash=ids[i+1], timestamp=str(1798592523-i*5),
+                          transactions=count, failed=int(count > 3), gas_used=str(count*21000), amounts=amounts,
+                          untrusted="never-forward"))
+        after -= emission
+    return dict(schema_version=source.SCHEMA, status="ready" if length == 120 else "collecting",
+                items=items, updated_at=TIME)
+
+
 def records():
     return {
         BTC_API + "967957": BTC_PAGE,
@@ -143,6 +165,7 @@ def records():
         TX_CALLS: dict(items=TRACE[:0:-1], next_page_params=CALL_CURSOR),
         TX_CALLS + "?" + urlencode(CALL_CURSOR): dict(items=[TRACE[0]]),
         "/api/usdb/v1/overview": HEAD,
+        TRENDS: trend_sample(),
         "/api/v2/blocks?type=block": {"items": [BLOCK], "next_page_params": BLOCK_CURSOR},
         "/api/v2/blocks?type=block&" + urlencode(BLOCK_CURSOR): {
             "items": [dict(BLOCK, hash=PARENT, parent_hash=BRANCH[2], height=154515)]},
