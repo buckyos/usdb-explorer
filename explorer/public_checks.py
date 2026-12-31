@@ -254,14 +254,18 @@ def block(rpc, tag):
     return value
 
 
-def identity_check(rpc, identity):
+def identity_check(rpc, identity, *, stage=None):
     genesis = rpc("eth_getBlockByNumber", ["0x0", False])
     if (quantity(rpc("eth_chainId", [])) != identity["chain_id"]
             or rpc("net_version", []) != str(identity["network_id"])
             or not isinstance(genesis, dict)
             or str(genesis.get("hash", "")).lower() != identity["genesis_block_hash"].lower()):
+        if stage:
+            stage("network_mismatch")
         raise ValueError("upstream network identity differs from the frozen network")
     if rpc("eth_syncing", []) is not False:
+        if stage:
+            stage("syncing")
         raise ValueError("upstream is still syncing; wait for node synchronization and upstream readiness, then rerun preflight")
 
 
@@ -297,25 +301,29 @@ def same_genesis_head(clients, head):
             raise ValueError("upstream advanced or endpoints disagree during genesis checks; rerun preflight")
 
 
-def preflight(config, identity, *, rpc_factory=ReadRpc):
+def preflight(config, identity, *, rpc_factory=ReadRpc, stage=None):
     """Check full-mode capabilities; defer real tracing only when automatic sampling finds no transaction."""
+    stage = stage or (lambda name: None)
+    stage("identity")
     settings = config["rpc"]
     clients = {name: named_rpc(rpc_factory(settings[name]), name) for name in ("read_url", "trace_url", "broadcast_url")}
     if settings.get("reference_url"):
         clients["reference_url"] = named_rpc(rpc_factory(settings["reference_url"]), "reference_url")
     for name, client in clients.items():
         try:
-            identity_check(client, identity)
+            identity_check(client, identity, stage=stage)
         except RpcFailure:
             raise
         except ValueError as error:
             raise ValueError(f"{name}: {error}") from None
     read = clients["read_url"]
+    stage("checkpoint")
     head = block(clients.get("reference_url", read), "latest")
     # Pin the reference first. A stale archive cannot pass by agreeing with its own explorer.
     for client in clients.values():
         same_checkpoint(client, head)
     head_height = quantity(head["number"])
+    stage("history")
     height = settings.get("historical_block", max(0, head_height - 256))
     if height > head_height:
         raise RpcFailure("SAMPLE_ABOVE_HEAD", f"configured rpc.historical_block={height} exceeds observed head {head_height}; "
@@ -334,6 +342,9 @@ def preflight(config, identity, *, rpc_factory=ReadRpc):
             validate(result)
         except ValueError:
             raise RpcFailure("RPC_INVALID_RESPONSE", f"read_url: {rpc_operation(method, params)}: invalid result; check node/proxy RPC compatibility") from None
+    if head_height == 0:
+        stage("genesis_only")
+    stage("trace")
     transaction = settings.get("transaction")
     if transaction is None:
         # Bound discovery on quiet networks; the operator can choose an older transaction explicitly.
@@ -351,6 +362,8 @@ def preflight(config, identity, *, rpc_factory=ReadRpc):
               "public_tls_acceptance": "not_run", "reward_supply_qualification": "not_run"}
     if transaction is None and "transaction" not in settings:
         pending_trace_sample(clients["trace_url"], head)
+        stage("pending_trace")
+        stage("canonical")
         for client in clients.values():
             same_checkpoint(client, head)
         same_checkpoint(read, historical)
@@ -388,6 +401,7 @@ def preflight(config, identity, *, rpc_factory=ReadRpc):
             or any(not isinstance(item, dict) or item.get("error") or not isinstance(item.get("result"), dict)
                    or not isinstance(item["result"].get("type"), str) or not item["result"]["type"] for item in traced_block)):
         raise RpcFailure("RPC_INVALID_RESPONSE", "trace_url: RPC debug_traceBlockByNumber: invalid callTracer block results; check chain image and private proxy compatibility")
+    stage("canonical")
     for client in clients.values():
         same_checkpoint(client, head)
     same_checkpoint(read, historical)

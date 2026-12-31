@@ -112,7 +112,11 @@ def ipv6_binding(value, exposure):
 
 def load_config(path, kit):
     """Normalize one private configuration without reading a node installation."""
-    value = read_json(path)
+    return normalize_config(read_json(path), kit)
+
+
+def normalize_config(value, kit):
+    """Apply the same defaults and checks to a disposable in-memory draft."""
     fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors", "trends", "bitcoin", "bitcoin_addresses"})
     if value.get("sourcedao_url"):
         endpoint(value["sourcedao_url"], origin=True)

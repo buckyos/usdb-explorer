@@ -7,8 +7,8 @@ import server_console
 
 
 @contextmanager
-def console(path=None, token=None):
-    with server_console.listener(0, snapshot=path, token=token) as server:
+def console(path=None, token=None, *, wizard=None):
+    with server_console.listener(0, snapshot=path, token=token, wizard=wizard) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

@@ -1,4 +1,4 @@
-"""Loopback-only, read-only API for a single deployment snapshot."""
+"""Loopback-only snapshot reader and separately launched connection wizard."""
 from __future__ import annotations
 
 import functools
@@ -14,13 +14,16 @@ from server_snapshot import read_snapshot, report, write_snapshot
 ASSETS = Path(__file__).resolve().parent / "console"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/console.css": ("console.css", "text/css"),
           "/console.js": ("console.js", "text/javascript"), "/mark.svg": ("mark.svg", "image/svg+xml"),
-          "/rack.svg": ("rack.svg", "image/svg+xml")}
+          "/connect.js": ("connect.js", "text/javascript"), "/rack.svg": ("rack.svg", "image/svg+xml")}
 API = "/api/server/v1/snapshot"
+CONNECT = "/api/server/v1/connect"
 
 
 def add_parser(actions):
     server = actions.add_parser("server", help="Private Explorer Server observations and local console")
     commands = server.add_subparsers(dest="server_command", required=True)
+    from server_connect import add_parser as add_connect
+    add_connect(commands)
     for name, description in (("collect", "Collect a sanitized snapshot from a prepared deployment"),
                               ("serve", "View private snapshots using a temporary terminal password"),
                               ("demo", "Explore isolated synthetic samples without a deployment")):
@@ -39,7 +42,8 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
     timeout = 10
 
-    def __init__(self, *args, snapshot, token):
+    def __init__(self, *args, snapshot, token, wizard):
+        self.wizard = wizard
         self.snapshot = snapshot
         self.token = token
         super().__init__(*args)
@@ -66,18 +70,54 @@ class Handler(BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         self.reply(405 if code == 501 else code, {"error": "request_rejected"})
 
-    def do_GET(self):
+    def allowed(self, *, write=False):
         host = "127.0.0.1:" + str(self.server.server_port)
-        if (self.headers.get_all("Host") != [host]
-                or self.headers.get_all("Origin") not in (None, ["http://" + host])
-                or self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin")):
-            return self.reply(403, {"error": "origin_denied"})
-        demo = self.snapshot is None
+        origins = self.headers.get_all("Origin")
+        if (self.headers.get_all("Host") != [host] or origins not in (None, ["http://" + host])
+                or (write and origins is None) or self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin")):
+            self.reply(403, {"error": "origin_denied"})
+            return False
+        return True
+
+    def authorized(self):
+        credentials = self.headers.get_all("Authorization") or []
+        if (not self.token or len(credentials) != 1 or not credentials[0].isascii()
+                or not secrets.compare_digest(credentials[0], "Bearer " + self.token)):
+            self.reply(401, {"error": "unauthorized"})
+            return False
+        return True
+
+    def do_POST(self):
+        if not self.wizard:
+            return self.reply(405, {"error": "request_rejected"})
+        if not self.allowed(write=True) or not self.authorized():
+            return
+        if self.path not in (CONNECT + "/probe", CONNECT + "/save"):
+            return self.reply(404, {"error": "unknown_path"})
+        from node_discovery import ERRORS, Rejected
+        try:
+            lengths = self.headers.get_all("Content-Length") or []
+            if (self.headers.get_all("Content-Type") != ["application/json"] or self.headers.get("Transfer-Encoding")
+                    or len(lengths) != 1 or not 0 < int(lengths[0]) <= 8192):
+                return self.reply(400, {"error": "INVALID_FIELDS"})
+            data = json.loads(self.rfile.read(int(lengths[0])))
+            result = self.wizard.process(self.path.rsplit("/", 1)[1], data)
+        except Rejected as error:
+            return self.reply(409, {"error": str(error)})
+        except ERRORS:
+            return self.reply(400, {"error": "INVALID_FIELDS"})
+        return self.reply(200, result)
+
+    def do_GET(self):
+        if not self.allowed():
+            return
+        demo = self.token is None
         if self.path in STATIC:
             filename, mime = STATIC[self.path]
             data = (ASSETS / filename).read_bytes()
             if self.path == "/":
-                data = data.replace(b"__MODE__", b"demo" if demo else b"live")
+                mode = b"connect" if self.wizard else b"demo" if demo else b"live"
+                data = data.replace(b"__MODE__", mode)
             return self.reply(200, data, mime)
 
         if demo:
@@ -90,12 +130,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {"error": "unknown_path"})
             return self.reply(200, report(sample(scenario), "demo"))
 
-        if self.path != API:
+        if self.path != (CONNECT if self.wizard else API):
             return self.reply(404, {"error": "unknown_path"})
-        credentials = self.headers.get_all("Authorization") or []
-        if (len(credentials) != 1 or not credentials[0].isascii()
-                or not secrets.compare_digest(credentials[0], "Bearer " + self.token)):
-            return self.reply(401, {"error": "unauthorized"})
+        if not self.authorized():
+            return
+        if self.wizard:
+            return self.reply(200, self.wizard.options())
         try:
             result = report(read_snapshot(self.snapshot), "live")
         except (OSError, ValueError, TypeError, RecursionError):
@@ -103,15 +143,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, result)
 
 
-def listener(port, *, snapshot=None, token=None):
-    if (snapshot is None) != (token is None) or token == "":
+def listener(port, *, snapshot=None, token=None, wizard=None):
+    if (snapshot is not None and wizard is not None) or ((snapshot is None and wizard is None) != (token is None)) or token == "":
         raise ValueError("A live console requires a snapshot and token")
-    handler = functools.partial(Handler, snapshot=snapshot, token=token)
+    handler = functools.partial(Handler, snapshot=snapshot, token=token, wizard=wizard)
     return ThreadingHTTPServer(("127.0.0.1", port), handler)
 
 
 def execute(args, version):
     try:
+        if args.server_command == "discover":
+            from server_connect import run_discovery
+            return run_discovery(args.config)
         if args.server_command == "collect":
             from server_collector import collect
             from usdb_public import safe_directory
@@ -134,8 +177,14 @@ def execute(args, version):
         if not demo and not sys.stderr.isatty():
             raise ValueError("Use an interactive terminal for the private console password")
         token = None if demo else secrets.token_urlsafe(32)
-        with listener(args.port, snapshot=None if demo else args.snapshot.expanduser(), token=token) as server:
-            print(f"Explorer Server {'demo' if demo else 'console'}: http://127.0.0.1:{args.port}/", file=sys.stderr)
+        wizard = None
+        if args.server_command == "connect":
+            from server_connect import Wizard
+            wizard = Wizard(args)
+            print("Private draft destination (must be new):", wizard.path, file=sys.stderr)
+        snapshot = args.snapshot.expanduser() if args.server_command == "serve" else None
+        with listener(args.port, snapshot=snapshot, token=token, wizard=wizard) as server:
+            print(f"Explorer Server {'demo' if demo else 'connection wizard' if wizard else 'console'}: http://127.0.0.1:{args.port}/", file=sys.stderr)
             if not demo:
                 print("Private password until this process stops:", token, file=sys.stderr)
             server.serve_forever()

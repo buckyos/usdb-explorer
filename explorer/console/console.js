@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const demo = document.documentElement.dataset.mode === "demo";
+const connecting = document.documentElement.dataset.mode === "connect";
 const api = "/api/server/v1/snapshot";
 const pages = {
   overview: ["概览", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"],
@@ -108,9 +109,15 @@ function dashboard(doc) {
         hint("耗时包含整条路径的检查。从外网访问请另行验证。"),link("rpc","检查明细")));
 }
 
+function onboarding() {
+  const text = demo ? "使用合成样本预览接入流程。演示不会连接实际节点或写入文件。" :
+    "在站点主机另开终端运行 usdb-explorer server connect，再按终端提示进入独立向导。";
+  return card("接入节点",hint(text),demo ? '<button id="tryWizard" class="primary">体验接入向导</button>' : "");
+}
+
 function connections({site, upstream:u, overview:o}) {
   const f = site.features;
-  return pair(card("USDB 上游",list([["接入方式",site.rpc==="local-node" ? "同机节点" : "外部节点"],
+  return onboarding() + pair(card("USDB 上游",list([["接入方式",site.rpc==="local-node" ? "同机节点" : "外部节点"],
     ["链 ID",site.chain_id],["上游预检",state(u?.status)],...(u?.error ? [["错误类别",u.error]] : []),["预检耗时",ms(u?.duration_ms)],
     ["检查点",num(u?.checkpoint)],["历史状态",state(u?.historical)],["交易追踪",state(u?.trace)]]) +
     hint("检查点来自上游预检。链头与索引高度来自另一次 Gateway 采样。")),
@@ -180,10 +187,11 @@ function render() {
   $("time").textContent = "采集于 " + time(doc.captured_at);
   const focused = document.activeElement.id;
   const expanded = document.querySelector(".notice[open]")?.dataset.page === key;
-  const view = doc.site || key === "system" ? views[key](doc) :
+  const view = doc.site || key === "system" ? views[key](doc) : key === "node" ? onboarding() :
     card(health[current.health][0],hint("本次没有可展示的站点观察。") + link("system","查看部署与诊断"));
   $("content").classList.toggle("stale", current.health === "stale");
   $("content").innerHTML = alerts(key) + view;
+  $("tryWizard")?.addEventListener("click",()=>openWizard(demoOptions()));
   const details = document.querySelector(".notice");
   if (details) {
     details.dataset.page = key;
@@ -200,6 +208,7 @@ function render() {
 }
 
 function login(message = "") {
+  closeWizard();
   generation++;
   token = "";
   current = null;
@@ -221,24 +230,25 @@ async function refresh() {
   $("refresh").disabled = true;
   $("scenario").disabled = true;
   try {
-    const response = await fetch(api + (demo ? "/" + $("scenario").value : ""), {
+    const response = await fetch(connecting ? connectApi : api + (demo ? "/" + $("scenario").value : ""), {
       headers:demo ? {} : {Authorization:"Bearer " + token}, cache:"no-store", redirect:"error", signal:AbortSignal.timeout(8000)
     });
     if (request !== generation) return;
     if (response.status === 401) return login("口令不正确或已失效，请检查启动终端。");
-    if (!response.ok && response.status !== 503) throw new Error();
+    if (!response.ok && (connecting || response.status !== 503)) throw new Error();
     const data = await response.json();
     if (request !== generation) return;
     $("auth").hidden = true;
     $("app").hidden = false;
     if (!response.ok) throw new Error();
+    if (connecting) return openWizard(data);
     if (JSON.stringify(data) !== JSON.stringify(current) || !$("content").childElementCount) {
       current = data;
       render();
     }
   } catch {
     if (request !== generation) return;
-    if (!$("auth").hidden) return login("无法连接本机管理服务，请检查后重试。");
+    if (connecting || !$("auth").hidden) return login("无法连接本机管理服务，请检查后重试。");
     current = null;
     $("time").textContent = "";
     render();
@@ -247,7 +257,7 @@ async function refresh() {
     if (request === generation) {
       loading = false;
       $("refresh").disabled = false;
-      $("scenario").disabled = false;
+      $("scenario").disabled = !$("wizard").hidden;
     }
   }
 }
@@ -268,11 +278,22 @@ $("login").onsubmit = event => {
 $("logout").onclick = ()=>login();
 $("scenario").onchange = refresh;
 $("refresh").onclick = refresh;
-window.addEventListener("hashchange",()=>{render(); window.scrollTo(0,0);});
+window.addEventListener("hashchange",()=>{
+  if (!connecting) { closeWizard(); render(); window.scrollTo(0,0); }
+});
 window.addEventListener("pagehide",()=>{ if (!demo) login(); });
 if (demo) refresh();
 else {
+  if (connecting) {
+    $("loginHint").textContent = "输入 server connect 启动终端中的临时口令，检查节点并生成独立配置草稿。";
+    $("title").textContent = "节点接入向导";
+    document.title = "节点接入 · USDB Explorer Server";
+    document.querySelector(".foot").textContent = "本机接入 · 仅生成草稿";
+    document.querySelector(".brand").removeAttribute("href");
+  }
   login();
+}
+if (!demo && !connecting) {
   setInterval(()=>{if (!document.hidden) refresh();},30000);
   document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
 }

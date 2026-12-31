@@ -467,7 +467,9 @@ class PublicServicesTests(unittest.TestCase):
         subprocess.run([kit / "usdb-explorer", "server", "collect", "--state-dir", self.root / "unprepared",
                         "--snapshot", snapshot], check=True, capture_output=True, timeout=10)
         self.assertEqual(json.loads(snapshot.read_text())["tool"], "0.1.0")
-        for asset in ("index.html", "console.js", "console.css", "mark.svg", "rack.svg"):
+        subprocess.run([kit / "usdb-explorer", "server", "connect", "--help"],
+                       check=True, capture_output=True, timeout=10)
+        for asset in ("index.html", "console.js", "connect.js", "console.css", "mark.svg", "rack.svg"):
             self.assertEqual((kit / "console" / asset).read_bytes(), (KIT / "console" / asset).read_bytes())
         report = subprocess.run([kit / "usdb-explorer", "esplora", "status", "--state-dir", self.root / "optional"],
                                 check=True, text=True, capture_output=True, timeout=10)

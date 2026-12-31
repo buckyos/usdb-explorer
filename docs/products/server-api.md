@@ -25,4 +25,14 @@
 | 404 / 405 | 未定义路径或方法 |
 | 503 | 快照缺失或不能安全读取，返回固定错误码，不回显本机路径或异常正文 |
 
-M6.1d 才扩展节点发现与能力验证。新版本单独协商，公开 `/api/usdb/v1` 和现有 CLI JSON 契约保持不变。
+## M6.1d 单独授权的接入会话
+
+仅 `server connect` 进程提供下表接口。它使用与快照服务相同的回环绑定、独立随机口令与同源策略，默认 28043。所有请求必须鉴权。POST 还要求同源 Origin、`application/json` 和不超过 8192 字节的明确 Content-Length。`serve` 和 `demo` 不提供这些操作，接入进程不提供快照或公开代理。公开 `/api/usdb/v1` 和既有 CLI 契约不变。
+
+| 路径 | 请求与响应 |
+|---|---|
+| `GET /api/server/v1/connect` | 已选站点标识、网络、链 ID、部署与固定样本标志、Indexer 依赖、Core 是否已绑定、接入字段。仅向本次接入操作者返回可编辑的私网地址。无 Core 地址、路径和口令 |
+| `POST /api/server/v1/connect/probe` | 仅接受上述 `fields`。`mode`、`read_url`、`trace_url`、`broadcast_url`、`reference_url`、`indexer_url`、`balance_history_url` 为字符串，`bitcoin` 为布尔值。返回 [发现报告](server-connect.md#最小节点契约-v1)。允许生成草稿时附加短期 `review` |
+| `POST /api/server/v1/connect/save` | 仅接受 `review` 与布尔值 `accept_limited`。使用本进程最近一次核验的候选配置，120 秒有效。受限能力须显式确认。成功仅返回 `{"status":"saved"}` |
+
+接入同时仅允许一个操作。客户端无法指定 RPC 方法、凭据文件、输出目录或启停服务。重新检查会撤销上次审核结果，源文件有效配置或部署清单变化时要求重新启动向导。草稿使用私有临时文件并原子创建新名称，不覆盖已有文件。请求格式错误返回 400，认证与来源错误返回 401 或 403。状态冲突、过期及目标已存在返回 409 和固定错误码。探测结果为 `blocked` 时仍返回 200 以显示各项诊断，但不签发审核标识。

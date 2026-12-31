@@ -1,6 +1,6 @@
 # USDB Explorer
 
-[四产品协作基线](docs/products/README.md) · [Server 私有控制台](docs/products/server-architecture.md) · [Server 与 Wallet 计划](docs/products/roadmap.md) · [Esplora 独立运维](docs/products/esplora.md)
+[四产品协作基线](docs/products/README.md) · [节点接入](docs/products/server-connect.md) · [Server 私有控制台](docs/products/server-architecture.md) · [Server 与 Wallet 计划](docs/products/roadmap.md) · [Esplora 独立运维](docs/products/esplora.md)
 
 USDB 区块浏览器与公共 RPC 接入服务。包含 Blockscout 集成、USDB 展示适配、受限 RPC gateway、
 内置 Nginx，以及独立安装、备份、升级与发版工具。新安装默认连接同机 USDB 的 loopback RPC，

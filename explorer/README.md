@@ -2,6 +2,8 @@
 
 [四产品协作基线](../docs/products/README.md) · [Server 私有控制台](../docs/products/server-architecture.md) · [Server 与 Wallet 计划](../docs/products/roadmap.md) · [Esplora 独立运维](../docs/products/esplora.md)
 
+接入节点可运行 `usdb-explorer server connect`，在本机 http://127.0.0.1:28043/ 使用临时口令检查节点，核对后仅生成新草稿。已有配置可运行 `usdb-explorer server discover --config <源文件>`。详见[接入指南](../docs/products/server-connect.md)。
+
 私有控制台可先运行 `usdb-explorer server demo`。读取真实部署时，在两个终端分别执行 `usdb-explorer server collect --interval 60` 和 `usdb-explorer server serve`。在本机打开 http://127.0.0.1:28042/ 并输入启动终端显示的临时口令。管理端口只用于本机访问，请勿加入公开入口。
 
 用户操作入口见 [Explorer handbook](../docs/handbook/README.md)；本文保留参数、拓扑和部署机制参考。

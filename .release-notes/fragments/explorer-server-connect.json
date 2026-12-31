@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-connect",
+  "type": "added",
+  "scopes": ["deployment", "documentation", "testing"],
+  "summary": "新增 Explorer Server 节点接入向导和部署前能力检查",
+  "details": [
+    "server discover 可在 prepare 前检查链身份、历史状态、交易追踪、Indexer、余额历史和可选 Bitcoin Core。配置了 BH 和 Core 时核对同一稳定高度的区块哈希。",
+    "server connect 使用独立回环端口和本次启动口令，仅创建审核过的新配置草稿。原站点、只读控制台和公开接口保持原状。"
+  ],
+  "operator_actions": [
+    "已有部署无需操作。接入新节点可运行 usdb-explorer server connect 并在本机打开 http://127.0.0.1:28043/ 。草稿需要单独审核和应用。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

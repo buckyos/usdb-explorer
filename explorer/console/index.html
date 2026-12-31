@@ -6,6 +6,7 @@
   <title>USDB Explorer Server</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/console.css">
+  <script src="/connect.js" defer></script>
   <script src="/console.js" defer></script>
 </head>
 <body>
@@ -13,7 +14,7 @@
     <form id="login">
       <img src="/mark.svg" width="56" alt="">
       <h1>USDB Explorer Server</h1>
-      <p>输入运行 <code>server serve</code> 的终端中显示的临时口令，查看此站点的只读状态。</p>
+      <p id="loginHint">输入运行 <code>server serve</code> 的终端中显示的临时口令，查看此站点的只读状态。</p>
       <label for="secret">本机管理口令</label>
       <input id="secret" type="password" autocomplete="off" required maxlength="128" spellcheck="false">
       <p id="error" role="alert"></p>
@@ -41,7 +42,7 @@
           <button id="logout">退出</button>
         </div>
       </header>
-      <main id="content" aria-live="polite"></main>
+      <main><div id="content" aria-live="polite"></div><div id="wizard" hidden></div></main>
     </div>
   </div>
   <noscript>请启用 JavaScript 查看控制台。</noscript>
