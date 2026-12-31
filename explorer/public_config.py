@@ -52,6 +52,21 @@ def endpoint(value, *, origin=False):
     return parsed
 
 
+def validate_esplora(source, *, local):
+    fields(source, {"url"}, ESPLORA_FEATURES)
+    base = endpoint(source["url"])
+    if base.path not in ("", "/", "/api", "/api/") or any(c in source["url"] for c in "?#"):
+        raise ValueError("Esplora requires an origin or /api base")
+    if local:
+        if base.scheme != "http" or base.hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("local-node Esplora requires HTTP loopback")
+    elif base.scheme != "https":
+        raise ValueError("external Esplora requires HTTPS")
+    switches = [source.get(key, True) for key in ESPLORA_FEATURES]
+    if any(type(value) is not bool for value in switches) or not any(switches):
+        raise ValueError("Esplora requires boolean switches and at least one enabled capability")
+
+
 def image_lock(root):
     """Release builds pin first-party image digests; source checkouts build them locally."""
     value = read_json(root / "assets/images.lock.json")
@@ -162,19 +177,7 @@ def load_config(path, kit):
     if type(passes) is not bool or (passes and not rpc.get("indexer_url")):
         raise ValueError("bitcoin_addresses.miner_passes requires a boolean and a private indexer_url when enabled")
     if "esplora" in addresses:
-        source = addresses["esplora"]
-        fields(source, {"url"}, ESPLORA_FEATURES)
-        base = endpoint(source["url"])
-        if base.path not in ("", "/", "/api", "/api/") or any(c in source["url"] for c in "?#"):
-            raise ValueError("Esplora requires an origin or /api base")
-        if rpc["mode"] == "local-node":
-            if base.scheme != "http" or base.hostname not in {"127.0.0.1", "localhost", "::1"}:
-                raise ValueError("local-node Esplora requires HTTP loopback")
-        elif base.scheme != "https":
-            raise ValueError("external Esplora requires HTTPS")
-        switches = [source.get(key, True) for key in ESPLORA_FEATURES]
-        if any(type(value) is not bool for value in switches) or not any(switches):
-            raise ValueError("Esplora requires boolean switches and at least one enabled capability")
+        validate_esplora(addresses["esplora"], local=rpc["mode"] == "local-node")
     if "balance_history_url" in addresses:
         bh = endpoint(addresses["balance_history_url"], origin=True)
         if rpc["mode"] == "local-node":

@@ -1,5 +1,7 @@
 # USDB 浏览器与公共 RPC 独立部署
 
+[四产品协作基线](../docs/products/README.md) · [Server 与 Wallet 计划](../docs/products/roadmap.md) · [Esplora 独立运维](../docs/products/esplora.md)
+
 用户操作入口见 [Explorer handbook](../docs/handbook/README.md)；本文保留参数、拓扑和部署机制参考。
 新版默认 `check` 会对比上游、本机、LAN 与公布入口，报告各项耗时和错误；`--url` 保留单入口检查。
 本机通过不会覆盖公布入口失败，HTTPS 本地探测保持原域名和证书验证；详见

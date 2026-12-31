@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-esplora-lifecycle",
+  "type": "added",
+  "scopes": ["deployment", "explorer", "documentation", "testing"],
+  "summary": "可独立部署和观测 Bitcoin 地址索引，也可单独检查已有的 Esplora 来源",
+  "details": [
+    "新增 usdb-explorer esplora 命令，使用独立状态目录和 Compose 项目。启动前核对本机 Bitcoin 主网历史、内存预算与磁盘余量。停用时保留索引，不管理节点或网站。",
+    "检查和采样可以区分来源未配置、断线、追赶和链头不一致。按需记录初建进度、磁盘变化、进程内存及探测时延。主站检查不依赖此服务。"
+  ],
+  "operator_actions": [
+    "默认无需操作。需要自建索引时按 docs/products/esplora.md 准备已审查的镜像、专用只读 RPC 身份和独立存储。运行 esplora prepare、up 和 check 后再按需启用 Gateway 地址查询。回退旧 CLI 前先用新 CLI 停止自建索引。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

@@ -287,7 +287,7 @@ def memory_bytes(value):
     return int(value[:-1]) * ({"g": GIB, "m": 1024**2}[value[-1]])
 
 
-def require_resources(config, document):
+def require_resources(config, document, *, quiet=False):
     """Account for the Docker host, this stack and declared colocated services without changing any of them."""
     info = json.loads(docker(["info", "--format", "{{json .}}"]).stdout)
     host = int(info["MemTotal"])
@@ -314,7 +314,7 @@ def require_resources(config, document):
         raise ValueError("public service budget plus other services and system reserve exceeds Docker host RAM; reserve capacity in the node resource policy before retrying")
     if other_limits > other:
         raise ValueError("other_services_memory_gib is below existing container limits; reserve the colocated workloads explicitly")
-    if reservation == "auto":
+    if reservation == "auto" and not quiet:
         print(f"Colocated Docker memory reservation: {other // GIB} GiB from running container limits.")
 
 
@@ -433,6 +433,8 @@ def parser():
     version.add_argument("--json", dest="json_output", action="store_true", help="Print a machine-readable tool identity")
     from faucet_cli import add_parser
     add_parser(actions)
+    import esplora
+    esplora.add_parser(actions)
     for name in ("setup", "configure", "prepare", "up", "down", "status", "check", "preflight", "logs", "reload-proxy"):
         action = actions.add_parser(name)
         action.add_argument("--state-dir", type=Path, default=Path.home() / ".config/usdb-public/default",
@@ -578,6 +580,9 @@ def main(argv=None):
                 print_tool(tool)
             return 0
         root = safe_directory(args.state_dir)
+        if args.command == "esplora":
+            import esplora
+            return esplora.execute(args, root)
         if args.command == "setup":
             if not sys.stdin.isatty() or not sys.stdout.isatty():
                 raise ValueError("setup requires an interactive terminal; use configure and faucet configure for automation, or edit the source JSON for advanced ingress settings")

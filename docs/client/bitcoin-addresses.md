@@ -1,5 +1,7 @@
 # M5.7 · Bitcoin 地址与 USDB 矿工证
 
+[四产品协作基线](../products/README.md) · [Server 与 Wallet 计划](../products/roadmap.md) · [Esplora 独立运维](../products/esplora.md)
+
 网站和 BuckyOS App 共用一张 Bitcoin 主网地址页。用户可以从搜索、交易输出和矿工证进入，先看地址在什么高度有多少余额、持有哪些矿工证，再按需查看余额变化。USDB 测试网 v1 使用 Bitcoin 主网地址。
 
 ## 依赖和故障边界
@@ -66,7 +68,7 @@ Gateway 直接调用所需的私有服务。Indexer 保留现有的 BH 依赖，
 }
 ```
 
-`esplora` 只连接部署者已运行的 HTTP 服务。示例端口需要按实际监听修改。仅提供 Electrum TCP 的服务不能直接使用。省略整个子节即关闭，提供 `url` 后未写出的开关默认开启，至少保留一项。只需 UTXO 时将 `transactions` 和 `mempool` 都设为 `false`。
+Gateway 的 `esplora` 只连接已运行的 HTTP 服务。M5.7.5 起可[在 Server 上独立部署与检查](../products/esplora.md)，也可沿用现有服务。示例端口需要按实际监听修改。仅提供 Electrum TCP 的服务不能直接使用。省略整个子节即关闭，提供 `url` 后未写出的开关默认开启，至少保留一项。只需 UTXO 时将 `transactions` 和 `mempool` 都设为 `false`。
 
 `rpc.mode=local-node` 要求 Esplora 为回环 HTTP，沿用私有 Unix 套接字中继。外部 RPC 模式要求 Esplora 为 HTTPS。地址只接受根路径或 `/api`，禁止用户名、密码、查询和片段。仅配置可信服务，该服务可以看到用户主动查询的地址。未向访客开放原始 Esplora 路径、广播交易或通用代理。
 

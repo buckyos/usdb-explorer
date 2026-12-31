@@ -1,5 +1,7 @@
 # 交付计划与验收
 
+[四产品协作基线](../products/README.md) · [Server 与 Wallet 计划](../products/roadmap.md) · [Esplora 独立运维](../products/esplora.md)
+
 [M0 评审](README.md) · [产品](product.md) · [架构](architecture.md) · [读取契约](api.md)
 
 **开发顺序**　M0 评审原型与 [M2 私有开发包](m2.md)已建立。共享界面回到 M1 完善，网站和 BuckyOS 使用同一数据模型。[双链设计](dual-chain.md)约定了各阶段能展示的 BTC 信息。M2 的实机验收独立跟踪。
@@ -80,7 +82,7 @@ M3.6 已在两种构建上验证[来源切换与分享](networks.md)，覆盖断
 
 [产品设计与八阶段验收计划](m5.md)从已通过内网试用的 0.9.2 开始。优先交付 M5.1 导航与返回、M5.2 索引提示与刷新，再做 M5.3 App 来源管理。M5.4 到 M5.7 按可用数据能力扩展 Bitcoin，M5.8 汇总实机验收与发布准备。M4 待验项目继续单独跟踪。
 
-**M5 进度**　M5.1 和 M5.2 在网站及 App `0.9.3` 开发版完成[本地验收](m5.md#本地验收记录)。还需用真实数据源复核桌面内嵌、独立窗口和覆盖升级。M5.3 已在 App `0.9.4` 开发版完成[自主来源管理](networks.md#app-自主数据源)和离线包验证，待在 OOD 上复核真实数据目录留存与访问策略。M5.4 已完成 [Bitcoin v1 契约与 Gateway](bitcoin.md)及 App `0.9.5` Worker 本地验收。M5.5 在网站及 App `0.9.6` 开发版完成 [Bitcoin 浏览与分享](bitcoin.md#浏览与分享)的本地验收。M5.6 在网站和 App `0.9.7` 增加[费率、内存池与挖矿统计](bitcoin.md#网络统计)。M5.7.1–M5.7.3 在 `0.9.8` 开发版接入[地址、矿工证关联和 BH 资金流](bitcoin-addresses.md)。M5.7.4 在 `0.9.9` 开发版接入[可选 Esplora 地址活动](bitcoin-addresses.md#m574-地址活动)。M5.7.5 将进行独立部署演练。待在真实网关与 OOD 核对统计权限、实际样本、历史覆盖、时延和公开链接。
+**M5 进度**　M5.1 和 M5.2 在网站及 App `0.9.3` 开发版完成[本地验收](m5.md#本地验收记录)。还需用真实数据源复核桌面内嵌、独立窗口和覆盖升级。M5.3 已在 App `0.9.4` 开发版完成[自主来源管理](networks.md#app-自主数据源)和离线包验证，待在 OOD 上复核真实数据目录留存与访问策略。M5.4 已完成 [Bitcoin v1 契约与 Gateway](bitcoin.md)及 App `0.9.5` Worker 本地验收。M5.5 在网站及 App `0.9.6` 开发版完成 [Bitcoin 浏览与分享](bitcoin.md#浏览与分享)的本地验收。M5.6 在网站和 App `0.9.7` 增加[费率、内存池与挖矿统计](bitcoin.md#网络统计)。M5.7.1–M5.7.3 在 `0.9.8` 开发版接入[地址、矿工证关联和 BH 资金流](bitcoin-addresses.md)。M5.7.4 在 `0.9.9` 开发版接入[可选 Esplora 地址活动](bitcoin-addresses.md#m574-地址活动)。M5.7.5 在 Server 引入[独立索引部署与测量](../products/esplora.md)，CLI 与本地模拟已验证，真实容器、节点和 OOD 尚待演练。M5.8 后按[四产品路线](../products/roadmap.md)推进站点托管与个人 App 分发，Wallet 单独排期。待在真实网关与 OOD 核对统计权限、实际样本、历史覆盖、时延和公开链接。
 
 ## 独立决策点
 

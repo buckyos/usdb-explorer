@@ -3,6 +3,7 @@
 from datetime import datetime
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -135,6 +136,30 @@ class LiveBitcoinAddress(unittest.TestCase):
                     self.assertEqual(first["bitcoin_hash"], second["bitcoin_hash"])
                     self.assertTrue({t["txid"] for t in first["items"]}.isdisjoint(t["txid"] for t in second["items"]))
         self.assertEqual(len(scripts), 1)
+
+    @unittest.skipUnless(os.getenv("EXPLORER_LIVE_ACTIVITY_SAMPLES"), "requires explicit measurement count")
+    def test_activity_latency(self):
+        """Measure end-to-end validated reads through the selected Gateway, never raw address payloads."""
+        count = int(os.environ["EXPLORER_LIVE_ACTIVITY_SAMPLES"])
+        self.assertIn(count, range(1, 101))
+        live = Live(ORIGIN)
+        caps = live.head().get("bitcoin_address_capabilities", {})
+        address = os.environ["EXPLORER_LIVE_BTC_ADDRESS"]
+        timings = {}
+        for op, kind in source.ACTIVITY_OPS.items():
+            if not caps.get(kind):
+                continue
+            args = source.request_path(source.PREFIX + op + "?" + urlencode(dict(address=address)))
+            values = []
+            for _ in range(count):
+                time.sleep(1)
+                start = time.monotonic()
+                source.address_page(*args, live.read(args[2]), NETWORK)
+                values.append(round((time.monotonic() - start) * 1000, 2))
+            timings[kind] = dict(samples=count, p95_ms=sorted(values)[math.ceil(count * .95) - 1],
+                                 max_ms=max(values))
+        self.assertTrue(timings, "no Esplora activity capability advertised")
+        print(json.dumps(dict(schema_version="usdb-explorer-activity-latency:v1", operations=timings)))
 
 
 @unittest.skipUnless(ORIGIN, "requires a designated live Explorer")

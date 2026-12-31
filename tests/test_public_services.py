@@ -463,6 +463,9 @@ class PublicServicesTests(unittest.TestCase):
         self.assertFalse((kit / "docker").exists())
         self.assertFalse((kit / "node.env").exists())
         PUBLIC.verify_kit(kit)
+        report = subprocess.run([kit / "usdb-explorer", "esplora", "status", "--state-dir", self.root / "optional"],
+                                check=True, text=True, capture_output=True, timeout=10)
+        self.assertEqual(json.loads(report.stdout)["status"], "NOT_PREPARED")
         with rpc_server(self.rpc) as url:
             for key in ("read_url", "trace_url", "broadcast_url"):
                 self.config["rpc"][key] = url
