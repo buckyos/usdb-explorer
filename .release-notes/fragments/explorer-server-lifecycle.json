@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-lifecycle",
+  "type": "added",
+  "scopes": ["deployment", "documentation", "testing"],
+  "summary": "新增 Explorer Server 独立安装、升级、备份恢复和保留数据的卸载流程",
+  "details": [
+    "站点运维可从终端预览配置、镜像和停机范围，核对资源、卷与节点能力。明确应用时重新校验计划，保留原部署身份和凭据。",
+    "支持校验和恢复相邻配置备份。数据服务启动前失败时尝试恢复原部署，可能发生数据库迁移后保留现场供人工核查。容器启动和入口检查分别报告。"
+  ],
+  "operator_actions": [
+    "现有站点无需切换。使用新流程时先运行 usdb-explorer server install 或 server upgrade 查看计划。配置备份不包含数据卷，升级前须单独保护数据库、水龙头等持久化数据。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

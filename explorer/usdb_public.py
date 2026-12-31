@@ -70,10 +70,10 @@ def verify_kit(kit):
     return value["version"]
 
 
-def verify(root):
+def verify(root, *, location=None):
     """Lifecycle operations use the prepared generation, including after a tool upgrade."""
     value = read_json(root / "deployment.json")
-    if value.get("schema_version") != DEPLOYMENT_SCHEMA or value.get("state_dir") != str(root):
+    if value.get("schema_version") != DEPLOYMENT_SCHEMA or value.get("state_dir") != str(location or root):
         raise ValueError("deployment identity or location changed; prepare the new location explicitly")
     required = {"compose.json", "config.json", "identity.json", "credentials.json", "network.json", "images.lock.json"}
     if not required.issubset(value.get("files", {})):
@@ -88,8 +88,10 @@ def docker(arguments, *, capture=True, timeout=30):
                           capture_output=capture, timeout=timeout)
 
 
-def compose(root, arguments, *, capture=False, timeout=None):
-    return docker(["compose", "--project-directory", str(root), "-f", str(root / "compose.json"), *arguments],
+def compose(root, arguments, *, capture=False, timeout=None, project=None):
+    # Reviewed maintenance pins the project even when the calling directory has a .env file.
+    options = ["--project-name", project] if project else []
+    return docker(["compose", *options, "--project-directory", str(root), "-f", str(root / "compose.json"), *arguments],
                   capture=capture, timeout=timeout)
 
 
@@ -178,6 +180,55 @@ def configure(args, *, kit=KIT):
     print("Run prepare; if a deployment already exists, run down then prepare --replace to apply it, retaining credentials and volumes.")
 
 
+def render_generation(staging, root, config, identity, credentials, lock, version, kit):
+    """Build a private candidate without replacing or stopping the selected deployment."""
+    import re
+    if (set(credentials) != {"database", "backend"}
+            or not all(re.fullmatch(r"[0-9a-f]{64,128}", str(v)) for v in credentials.values())):
+        raise ValueError("invalid saved database credentials")
+    for name, value in (("credentials.json", credentials), ("config.json", config), ("identity.json", identity),
+                        ("images.lock.json", lock), ("network.json", wallet_network(config, identity)),
+                        ("security-policy.json", {"enforcement": security_enforcement(config["network"]),
+                         "qualified_for_public_exposure": lock["qualified_for_public_exposure"]})):
+        write_json(staging / name, value)
+    # Render mount paths for the final location while reading credentials from staging.
+    doc = compose_document(config, identity, lock, staging)
+    text = json.dumps(doc).replace(json.dumps(str(staging))[1:-1], json.dumps(str(root))[1:-1])
+    write_json(staging / "compose.json", json.loads(text))
+    for name, external in (("nginx.conf", False), ("nginx.locations.conf", True)):
+        (staging / name).write_text(nginx_config(config, external=external, proxy_token=faucet_token(credentials)))
+    if config["rpc"]["mode"] == "local-node":
+        shutil.copyfile(kit / "assets/start-rpc-host.sh", staging / "start-rpc-host.sh")
+        for name, host in (("rpc-host.conf", True), ("rpc-relay.conf", False)):
+            (staging / name).write_text(local_rpc_config(config, host=host))
+    if "gateway" not in lock["images"]:
+        build = staging / "build"
+        build.mkdir(parents=True)
+        shutil.copytree(kit.parent / "gateway", build / "gateway",
+                        ignore=shutil.ignore_patterns("*_test.go"))
+        shutil.copyfile(kit / "assets/Dockerfile.gateway", build / "Dockerfile.gateway")
+    if lock["images"]["frontend"].get("build_from_source"):
+        shutil.copytree(kit.parent / "frontend", staging / "build/frontend",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        client = staging / "build/web"
+        shutil.copytree(kit.parent / "web/src", client / "src")
+        for name in ("package.json", "package-lock.json", "index.html", "tsconfig.json", "vite.config.ts"):
+            shutil.copyfile(kit.parent / "web" / name, client / name)
+        network = Path("networks/usdb-testnet-v1.json")
+        target = staging / "build/explorer" / network
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(kit / network, target)
+    write_json(staging / "deployment.json", {"schema_version": DEPLOYMENT_SCHEMA,
+               "release_version": version, "state_dir": str(root), "files": file_hashes(staging)})
+    # Keep secrets private even when prepare is run with a permissive shell umask.
+    for path in staging.rglob("*"):
+        if path.is_file():
+            path.chmod(0o600)
+    # This file contains only public wallet metadata and is read by an unprivileged container.
+    (staging / "network.json").chmod(0o644)
+    return doc
+
+
 def prepare(config_path, root, *, replace=False, credentials_file=None, kit=KIT):
     """Render a new generation atomically, preserving credentials and previous configuration."""
     version = verify_kit(kit)
@@ -201,53 +252,10 @@ def prepare(config_path, root, *, replace=False, credentials_file=None, kit=KIT)
         credentials = read_json(credentials_file)
     else:
         credentials = {"database": secrets.token_hex(32), "backend": secrets.token_hex(64)}
-    import re
-    if (set(credentials) != {"database", "backend"}
-            or not all(re.fullmatch(r"[0-9a-f]{64,128}", str(v)) for v in credentials.values())):
-        raise ValueError("invalid saved database credentials")
     root.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".usdb-public-", dir=root.parent))
     try:
-        for name, value in (("credentials.json", credentials), ("config.json", config), ("identity.json", identity),
-                            ("images.lock.json", lock), ("network.json", wallet_network(config, identity)),
-                            ("security-policy.json", {"enforcement": security_enforcement(config["network"]),
-                             "qualified_for_public_exposure": lock["qualified_for_public_exposure"]})):
-            write_json(staging / name, value)
-        # Render mount paths for the final location while reading credentials from staging.
-        doc = compose_document(config, identity, lock, staging)
-        text = json.dumps(doc).replace(str(staging), str(root))
-        write_json(staging / "compose.json", json.loads(text))
-        for name, external in (("nginx.conf", False), ("nginx.locations.conf", True)):
-            (staging / name).write_text(nginx_config(config, external=external, proxy_token=faucet_token(credentials)))
-        if config["rpc"]["mode"] == "local-node":
-            shutil.copyfile(kit / "assets/start-rpc-host.sh", staging / "start-rpc-host.sh")
-            for name, host in (("rpc-host.conf", True), ("rpc-relay.conf", False)):
-                (staging / name).write_text(local_rpc_config(config, host=host))
-        if "gateway" not in lock["images"]:
-            build = staging / "build"
-            build.mkdir(parents=True)
-            shutil.copytree(kit.parent / "gateway", build / "gateway",
-                            ignore=shutil.ignore_patterns("*_test.go"))
-            shutil.copyfile(kit / "assets/Dockerfile.gateway", build / "Dockerfile.gateway")
-        if lock["images"]["frontend"].get("build_from_source"):
-            shutil.copytree(kit.parent / "frontend", staging / "build/frontend",
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            client = staging / "build/web"
-            shutil.copytree(kit.parent / "web/src", client / "src")
-            for name in ("package.json", "package-lock.json", "index.html", "tsconfig.json", "vite.config.ts"):
-                shutil.copyfile(kit.parent / "web" / name, client / name)
-            network = Path("networks/usdb-testnet-v1.json")
-            target = staging / "build/explorer" / network
-            target.parent.mkdir(parents=True)
-            shutil.copyfile(kit / network, target)
-        write_json(staging / "deployment.json", {"schema_version": DEPLOYMENT_SCHEMA,
-                   "release_version": version, "state_dir": str(root), "files": file_hashes(staging)})
-        # Keep secrets private even when prepare is run with a permissive shell umask.
-        for path in staging.rglob("*"):
-            if path.is_file():
-                path.chmod(0o600)
-        # This file contains only public wallet metadata and is read by an unprivileged container.
-        (staging / "network.json").chmod(0o644)
+        doc = render_generation(staging, root, config, identity, credentials, lock, version, kit)
         backup = None
         if existing:
             suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(3)
@@ -287,7 +295,7 @@ def memory_bytes(value):
     return int(value[:-1]) * ({"g": GIB, "m": 1024**2}[value[-1]])
 
 
-def require_resources(config, document, *, quiet=False):
+def require_resources(config, document, *, quiet=False, replacing=False):
     """Account for the Docker host, this stack and declared colocated services without changing any of them."""
     info = json.loads(docker(["info", "--format", "{{json .}}"]).stdout)
     host = int(info["MemTotal"])
@@ -304,6 +312,9 @@ def require_resources(config, document, *, quiet=False):
             if not memory:
                 raise ValueError("another running container has no memory cap; cap it before colocating public services")
             other_limits += memory
+            continue
+        # A reviewed replacement releases all of this project's old limits before starting.
+        if replacing:
             continue
         service = labels.get("com.docker.compose.service")
         if service in seen or service not in document["services"] or memory != memory_bytes(document["services"][service]["mem_limit"]):
@@ -330,13 +341,13 @@ def require_local_docker():
         raise ValueError("local-node RPC requires a local, rootful Linux Docker Engine; use external RPC mode for remote/rootless/Desktop Docker")
 
 
-def check_local_relay(root, config, identity, report):
+def check_local_relay(root, config, identity, report, *, quiet=False, project=None):
     """Check every private route and canonical identity before starting Explorer consumers."""
     def fetcher(url, payload):
         try:
             result = compose(root, ["exec", "-T", "rpc-relay", "wget", "-q", "-O", "-", "-T", "15",
                                    "--header=Content-Type:application/json", "--post-data=" + json.dumps(payload), url],
-                             capture=True, timeout=20)
+                             capture=True, timeout=20, project=project)
             if len(result.stdout) > 8 * 1024**2:
                 raise ValueError("relay response exceeds the acceptance size limit")
             return json.loads(result.stdout)
@@ -351,7 +362,8 @@ def check_local_relay(root, config, identity, report):
             same_checkpoint(rpc, checkpoint)
         except ValueError as error:
             raise ValueError(f"container {key}: {error}") from None
-    print("Local RPC relay: all container routes match the upstream checkpoint.")
+    if not quiet:
+        print("Local RPC relay: all container routes match the upstream checkpoint.")
 
 
 def print_check_report(command, report, *, json_output=False):
@@ -496,6 +508,37 @@ def show_status(args, root):
     return 1 if "error" in report else 0
 
 
+def check_host(root, config, document, *, replacing=False, quiet=False):
+    """Validate Engine, memory budget and database identity before starting consumers."""
+    version = docker(["version", "--format", "{{.Server.APIVersion}}"]).stdout.strip()
+    import re
+    if not re.fullmatch(r"[0-9]+\.[0-9]+", version) or tuple(map(int, version.split("."))) < (1, 44):
+        raise ValueError("public services require Docker Engine 25+ for the isolated multi-network topology")
+    require_resources(config, document, quiet=quiet, replacing=replacing)
+    require_database_identity(root, document)
+    if config["rpc"].get("mode") == "local-node":
+        require_local_docker()
+
+
+def stage_images(root, document, *, quiet=False, project=None):
+    """Resolve pinned images or build the prepared source without starting the site."""
+    compose(root, ["config", "--quiet"], capture=True, timeout=30, project=project)
+    builds = [name for name, service in document["services"].items() if "build" in service]
+    if builds:
+        compose(root, ["build", *builds], capture=quiet, timeout=3600, project=project)
+    else:
+        compose(root, ["pull"], capture=quiet, timeout=1800 if quiet else None, project=project)
+
+
+def check_runtime(root, config, identity, report, *, quiet=False, project=None):
+    """Test proxy and local relay before any service can run a database migration."""
+    if config["ingress"]["mode"] == "bundled":
+        compose(root, ["run", "--rm", "--no-deps", "proxy", "nginx", "-t"], capture=True, timeout=60, project=project)
+    if config["rpc"].get("mode") == "local-node":
+        compose(root, ["up", "-d", "--wait", "--wait-timeout", "60", "rpc-host", "rpc-relay"], capture=quiet, timeout=90, project=project)
+        check_local_relay(root, config, identity, report, quiet=quiet, project=project)
+
+
 def execute(args, root):
     if args.command == "status":
         return show_status(args, root)
@@ -526,28 +569,12 @@ def execute(args, root):
     elif args.command == "up":
         if not read_json(root / "images.lock.json")["qualified_for_public_exposure"]:
             print("WARNING: Testnet image security is report-only; unresolved findings do not block startup.")
-        version = docker(["version", "--format", "{{.Server.APIVersion}}"]).stdout.strip()
-        import re
-        if not re.fullmatch(r"[0-9]+\.[0-9]+", version) or tuple(map(int, version.split("."))) < (1, 44):
-            raise ValueError("public services require Docker Engine 25+ for the isolated multi-network topology")
-        require_resources(config, document)
-        require_database_identity(root, document)
-        if config["rpc"].get("mode") == "local-node":
-            require_local_docker()
+        check_host(root, config, document)
         report = preflight(config, identity)
         for warning in report.get("warnings", []):
             print(f"WARNING: {warning}")
-        compose(root, ["config", "--quiet"], capture=True, timeout=30)
-        builds = [name for name, service in document["services"].items() if "build" in service]
-        if builds:
-            compose(root, ["build", *builds], timeout=3600)
-        else:
-            compose(root, ["pull"])
-        if config["ingress"]["mode"] == "bundled":
-            compose(root, ["run", "--rm", "--no-deps", "proxy", "nginx", "-t"], capture=True, timeout=60)
-        if config["rpc"].get("mode") == "local-node":
-            compose(root, ["up", "-d", "--wait", "--wait-timeout", "60", "rpc-host", "rpc-relay"], timeout=90)
-            check_local_relay(root, config, identity, report)
+        stage_images(root, document)
+        check_runtime(root, config, identity, report)
         compose(root, ["up", "-d"])
         print("Public services started; use status and check to verify indexing and the configured ingress.")
     elif args.command == "down":

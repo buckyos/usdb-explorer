@@ -249,6 +249,8 @@ class BrowserTests(Isolated):
                                     ("rpc","规范链"), ("faucet","已确认"), ("system","导出诊断")):
                     page.locator(f'nav a[href="#{route}"]').click()
                     expect(page.locator("main")).to_contain_text(text)
+                expect(page.locator("main")).to_contain_text("usdb-explorer server upgrade")
+                self.shot(page,"maintenance")
                 page.locator('nav a[href="#overview"]').click()
                 page.select_option("#scenario","degraded")
                 expect(page.locator(".hero")).to_contain_text("部分服务")

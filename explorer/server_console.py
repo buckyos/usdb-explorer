@@ -20,10 +20,12 @@ CONNECT = "/api/server/v1/connect"
 
 
 def add_parser(actions):
-    server = actions.add_parser("server", help="Private Explorer Server observations and local console")
+    server = actions.add_parser("server", help="Private Explorer Server console, discovery and deployment maintenance")
     commands = server.add_subparsers(dest="server_command", required=True)
     from server_connect import add_parser as add_connect
     add_connect(commands)
+    from server_lifecycle import add_parser as add_lifecycle
+    add_lifecycle(commands)
     for name, description in (("collect", "Collect a sanitized snapshot from a prepared deployment"),
                               ("serve", "View private snapshots using a temporary terminal password"),
                               ("demo", "Explore isolated synthetic samples without a deployment")):
@@ -151,6 +153,9 @@ def listener(port, *, snapshot=None, token=None, wizard=None):
 
 
 def execute(args, version):
+    if getattr(args, "maintenance", False):
+        from server_lifecycle import execute as maintain
+        return maintain(args, version)
     try:
         if args.server_command == "discover":
             from server_connect import run_discovery

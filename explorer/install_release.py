@@ -111,10 +111,10 @@ def installation_guidance(launcher, config_file, state_dir, destination, *, crea
     default_state = Path.home() / ".config/usdb-public/default"
 
     def command(action, *, replace=False):
-        args = [executable, action]
+        args = [executable, *action.split()]
         if replace:
             args.append("--replace")
-        if action in {"setup", "prepare"} and config_file != default_config:
+        if action in {"setup", "prepare", "server install", "server upgrade"} and config_file != default_config:
             args += ["--config", str(config_file)]
         if state_dir != default_state.resolve():
             args += ["--state-dir", str(state_dir)]
@@ -133,6 +133,8 @@ def installation_guidance(launcher, config_file, state_dir, destination, *, crea
             else:
                 lines += ["Review the upstream RPC and ingress settings in the configuration first."]
             lines += [command(action) for action in ("prepare", "preflight", "up", "check")]
+            if (destination / "server_lifecycle.py").is_file():
+                lines += ["Optional preview after setup, before prepare: " + command("server install").strip()]
             lines += ["If your deployment is elsewhere, rerun this installer with --state-dir pointing to it."]
             return lines
         if created_config:
@@ -165,6 +167,9 @@ def installation_guidance(launcher, config_file, state_dir, destination, *, crea
             lines += ["The source configuration was missing; restore its original settings before applying this release."]
         return lines
     lines += [f"Prepared release: {version}"]
+    if (destination / "server_lifecycle.py").is_file():
+        lines += ["Optional preview before stopping the site: " + command("server upgrade").strip(),
+                  "Use either the reviewed plan or the manual steps below. Back up data volumes separately."]
     if version == target["version"]:
         lines += ["Deployment: prepared release already matches the installed tool; service state is not inferred.",
                   "Next steps (not executed):", command("status"), command("check"),

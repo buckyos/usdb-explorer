@@ -5,6 +5,7 @@
 
 | 目标 | 阅读入口 |
 | --- | --- |
+| 安装、升级、查看差异、备份、恢复与卸载 | [Server 独立维护](../products/server-lifecycle.md) |
 | 部署前检查节点、生成私有配置草稿 | [节点接入向导与能力发现](../products/server-connect.md) |
 | 运行 Server 本机只读控制台、采集诊断或体验演示 | [私有管理服务](../products/server-architecture.md) |
 | 安装后交互配置节点连接、Nginx 与水龙头，或修改已有配置 | [交互式 setup](setup.md) |

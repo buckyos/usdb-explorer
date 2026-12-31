@@ -67,6 +67,7 @@ class PublicInstallerTests(unittest.TestCase):
         self.assertIn("~/.config/usdb-public/config.json", "".join(command.stdout.split()))
         self.assertFalse((self.root / "node.env").exists())
         self.assertIn("Tool installation: first installation", result.stdout)
+        self.assertIn(" server install --config ", result.stdout)
         commands = self.next_commands(result.stdout)
         self.assertEqual([c[1] for c in commands], ["setup", "prepare", "preflight", "up", "check"])
         self.assertNotIn("--replace", commands[1])
@@ -211,6 +212,7 @@ class PublicInstallerTests(unittest.TestCase):
         self.make_release("0.2.0")
         result = self.run_installer("0.2.0")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("before stopping the site: usdb-explorer server upgrade\n", result.stdout)
         self.assertEqual(self.next_commands(result.stdout), [
             ["usdb-explorer", "down"], ["usdb-explorer", "prepare", "--replace"],
             ["usdb-explorer", "preflight"], ["usdb-explorer", "up"], ["usdb-explorer", "check"],
@@ -307,6 +309,7 @@ class PublicInstallerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([c[1] for c in self.next_commands(result.stdout)], ["status"])
                 self.assertIn("existing state requires review", result.stdout)
+                self.assertNotIn("server upgrade", result.stdout)
                 self.assertNotIn("private-invalid", result.stdout + result.stderr)
                 self.assertNotIn("Traceback", result.stdout + result.stderr)
                 if invalid is not None:

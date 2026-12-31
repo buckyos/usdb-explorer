@@ -34,7 +34,7 @@ usdb-explorer server discover --config "$HOME/.config/usdb-public/node-draft.jso
 
 输出 `usdb-explorer-node-discovery:v1` JSON，无端点、原始错误、交易 ID、Core 凭据和文件路径。`ready` 为当前启用项样本通过，`limited` 需阅读各项限制，两者退出 0。`blocked` 退出 1。配置文件无效时返回 `INVALID_CONFIG`。自动化应同时检查状态和要求的单项，不能仅靠退出码判断可选功能。未配置的能力不参与健康计算。
 
-接入检查不会部署站点。确认后按[安装手册](../handbook/README.md)使用 `prepare --config <草稿>`，或在已有部署的维护窗口中使用 `down` 和 `prepare --replace --config <草稿>`，再执行 `preflight`、`up`、`check`。先核对入口和数据目录。若将草稿作为新的运维配置，请在后续命令中继续明确指定，向导不会替换默认源文件。
+接入检查不会部署站点。新站可用 `server install --config <草稿>` 预览，已有站点用 `server upgrade --config <草稿>` 比较变更，详见[独立维护流程](server-lifecycle.md)。也可选择下列手动步骤。确认后按[安装手册](../handbook/README.md)使用 `prepare --config <草稿>`，或在已有部署的维护窗口中使用 `down` 和 `prepare --replace --config <草稿>`，再执行 `preflight`、`up`、`check`。先核对入口和数据目录。若将草稿作为新的运维配置，请在后续命令中继续明确指定，向导不会替换默认源文件。
 
 ### 体验演示
 

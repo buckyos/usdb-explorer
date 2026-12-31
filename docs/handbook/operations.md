@@ -170,6 +170,8 @@ Docker；未准备部署时不会创建配置或目录。已有部署文件校�
 
 ## 停止、升级与备份
 
+站点运行时可用 `usdb-explorer server upgrade` 先审查配置差异和资源预检。按[独立维护手册](../products/server-lifecycle.md)应用计划，或执行下方手动流程。两种流程均须单独保护数据卷。
+
 `usdb-explorer down` 只停止 Explorer 的 Compose project，保留数据库卷和上游节点。
 正常续跑使用 `up`。修改配置或更新容器版本时，先备份，再执行：
 

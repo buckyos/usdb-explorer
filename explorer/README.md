@@ -356,6 +356,8 @@ USDB 区块奖励与分账通过独立的[逐块经济核验页面](../docs/hand
 
 ## 6. 独立升级、停止与恢复
 
+独立站点可先执行 `usdb-explorer server install` 或 `usdb-explorer server upgrade` 查看计划。没有 `--apply` 时不会停站。使用 `server backup` 保存生效配置与凭据，`server backups` 查看编号，`server restore --backup ID` 预检恢复。数据库、水龙头和其他数据卷须单独备份。详见[维护流程与失败处理](../docs/products/server-lifecycle.md)。以下为保留的手动流程。
+
 以下为同一网络内的升级。v0 到 v1 请使用[网络重置部署](../docs/handbook/network-reset.md)，
 从空 Explorer 数据库开始，不使用保留旧数据的替换流程。
 

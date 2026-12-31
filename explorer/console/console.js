@@ -167,6 +167,10 @@ function system(doc) {
     ["部署目录分区可用",doc.disk_free_bytes == null ? "—" : (doc.disk_free_bytes / 2**30).toFixed(1)+" GiB"],
     ["配置内存预算",doc.site ? num(doc.site.memory_gib)+" GiB" : "—"],["快照时间",time(doc.captured_at)],
     ["数据模式",demo ? "独立演示" : "本机采集"]])) +
+    card("安装与恢复",hint("在站点主机的终端中操作。以下安装和升级命令只生成计划，自定义部署请指定配置和状态目录。") +
+      list([["新站预检","usdb-explorer server install"], ["升级预检","usdb-explorer server upgrade"],
+        ["查看配置备份","usdb-explorer server backups"]]) +
+      hint("维护前单独备份数据库和水龙头等数据卷。配置备份只包含当前部署文件和凭据。")) +
     card("诊断报告",hint("下载当前只读快照和诊断结果。报告包含访客地址、网络、版本、容量和领取摘要，请仅向可信运维人员提供。") +
       `<button class="primary" id="download">${icon("download")}导出诊断 JSON</button>`);
 }
