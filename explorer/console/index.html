@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="__MODE__">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>USDB Explorer Server</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+</head>
+<body>
+  <div id="auth" hidden>
+    <form id="login">
+      <img src="/mark.svg" width="56" alt="">
+      <h1>USDB Explorer Server</h1>
+      <p>输入运行 <code>server serve</code> 的终端中显示的临时口令，查看此站点的只读状态。</p>
+      <label for="secret">本机管理口令</label>
+      <input id="secret" type="password" autocomplete="off" required maxlength="128" spellcheck="false">
+      <p id="error" role="alert"></p>
+      <button class="primary">进入控制台</button>
+    </form>
+  </div>
+  <div id="app" hidden>
+    <aside>
+      <a href="#overview" class="brand"><img src="/mark.svg" width="40" alt=""><b>USDB<span>Explorer Server</span></b></a>
+      <nav aria-label="管理页面"></nav>
+      <div class="foot"><span id="shield"></span>私有管理 · 只读</div>
+    </aside>
+    <div class="workspace">
+      <header>
+        <h1 id="title"></h1>
+        <div class="actions">
+          <label id="demo" hidden>演示
+            <select id="scenario" aria-label="演示场景">
+              <option value="healthy">正常运行</option><option value="degraded">局部异常</option>
+              <option value="stale">快照过期</option><option value="empty">尚未部署</option>
+            </select>
+          </label>
+          <span id="time"></span>
+          <button id="refresh">刷新</button>
+          <button id="logout">退出</button>
+        </div>
+      </header>
+      <main id="content" aria-live="polite"></main>
+    </div>
+  </div>
+  <noscript>请启用 JavaScript 查看控制台。</noscript>
+</body>
+</html>

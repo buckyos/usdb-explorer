@@ -435,6 +435,8 @@ def parser():
     add_parser(actions)
     import esplora
     esplora.add_parser(actions)
+    import server_console
+    server_console.add_parser(actions)
     for name in ("setup", "configure", "prepare", "up", "down", "status", "check", "preflight", "logs", "reload-proxy"):
         action = actions.add_parser(name)
         action.add_argument("--state-dir", type=Path, default=Path.home() / ".config/usdb-public/default",
@@ -579,6 +581,9 @@ def main(argv=None):
             else:
                 print_tool(tool)
             return 0
+        if args.command == "server":
+            import server_console
+            return server_console.execute(args, verify_kit(KIT))
         root = safe_directory(args.state_dir)
         if args.command == "esplora":
             import esplora

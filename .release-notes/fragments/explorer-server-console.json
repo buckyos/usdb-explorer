@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-console",
+  "type": "added",
+  "scopes": ["deployment", "documentation", "testing"],
+  "summary": "新增 USDBExplorerServer 本机只读控制台和独立采集器",
+  "details": [
+    "按需采集服务、上游、索引、网站、RPC 和水龙头状态。管理页面只读取私有快照，显示过期与缺测，可下载字段受限的诊断报告。",
+    "管理端口仅监听回环地址，使用启动终端显示的临时口令。独立演示仅使用内置数据，既有站点和公开接口保持原状。"
+  ],
+  "operator_actions": [
+    "现有部署无需操作。可用 usdb-explorer server demo 体验，或在两个终端分别运行 usdb-explorer server collect --interval 60 和 usdb-explorer server serve，在本机打开 http://127.0.0.1:28042/ 。不要向公网转发管理端口。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}
