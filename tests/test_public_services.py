@@ -102,6 +102,38 @@ class PublicServicesTests(unittest.TestCase):
             if name != "gateway":
                 self.assertNotIn("USDB_TRENDS", json.dumps(service))
 
+    def test_address_providers_are_private_and_independent(self):
+        self.assertNotIn("BALANCE_HISTORY_UPSTREAM", self.prepare()["services"]["gateway"]["environment"])
+        for invalid in (None, True, {"miner_passes": 1}, {"miner_passes": True}, {"url": "https://example.test"},
+                        {"balance_history_url": "http://example.test"}, {"balance_history_url": "https://user@example.test"}):
+            self.config["bitcoin_addresses"] = invalid
+            self.save()
+            with self.assertRaises(ValueError):
+                CONFIG.load_config(self.input, KIT)
+        self.config["bitcoin_addresses"] = {"balance_history_url": "https://private.example.test"}
+        self.state = self.root / "external-bh"
+        env = self.prepare()["services"]["gateway"]["environment"]
+        self.assertEqual(env["BALANCE_HISTORY_UPSTREAM"], "https://private.example.test")
+        self.assertNotIn("BITCOIN_MINER_PASSES", env)
+        self.assertNotIn("BITCOIN_BROWSE", env)
+        self.config["rpc"] = {"mode": "local-node"}
+        self.config["bitcoin_addresses"] = {"miner_passes": True, "balance_history_url": "http://192.168.1.1"}
+        self.save()
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            CONFIG.load_config(self.input, KIT)
+        self.config["bitcoin_addresses"]["balance_history_url"] = "http://127.0.0.1:28010"
+        self.state = self.root / "local-address"
+        doc = self.prepare()
+        env = doc["services"]["gateway"]["environment"]
+        self.assertEqual(env["BALANCE_HISTORY_UPSTREAM"], "http://rpc-relay:8080/balance-history")
+        self.assertEqual(env["BITCOIN_MINER_PASSES"], "1")
+        self.assertNotIn("anchor-data", doc["volumes"])
+        self.assertIn("http://127.0.0.1:28010/", (self.state / "rpc-host.conf").read_text())
+        self.assertNotIn("balance-history", (self.state / "nginx.conf").read_text())
+        for name, service in doc["services"].items():
+            if name != "gateway":
+                self.assertNotIn("BALANCE_HISTORY_UPSTREAM", json.dumps(service))
+
     def test_private_anchor_volume_and_bitcoin_relay(self):
         secret = self.root / "bitcoin.auth"
         secret.write_text("reader:dummy-secret")

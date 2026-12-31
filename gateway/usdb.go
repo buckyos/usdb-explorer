@@ -77,6 +77,17 @@ func (g *gateway) readRPCValue(ctx context.Context, method string, params any, t
 		return invalidResponse()
 	}
 	if envelope.Error != nil {
+		// Balance History and the Indexer share consensus error codes but have distinct recovery paths.
+		if method == "get_address_balance" || method == "get_address_balance_timeseries" || method == "get_address_flow_buckets" || method == "get_block_commit" {
+			switch envelope.Error.Code {
+			case -32040, -32041:
+				return &publicFailure{503, "BALANCE_NOT_READY"}
+			case -32048, -32049:
+				return &publicFailure{503, "BALANCE_PRUNED"}
+			case -32601:
+				return &publicFailure{503, "BALANCE_UNSUPPORTED"}
+			}
+		}
 		// Only explicitly enabled Core reads use this code space.
 		if bitcoinMethods[method] {
 			switch envelope.Error.Code {
@@ -258,16 +269,20 @@ func validPassID(value string) bool {
 	return err == nil
 }
 
-func (p passProfile) valid() bool {
-	if !validPassID(p.ID) || !digestText.MatchString(p.Owner) || p.Difficulty > 10000 || p.Collaborators > 9007199254740991 {
+func validPassClass(kind, state string) bool {
+	if kind != "standard" && kind != "collab" {
 		return false
 	}
-	if p.Kind != "standard" && p.Kind != "collab" {
-		return false
-	}
-	switch p.State {
+	switch state {
 	case "active", "dormant", "consumed", "burned", "invalid":
 	default:
+		return false
+	}
+	return true
+}
+
+func (p passProfile) valid() bool {
+	if !validPassID(p.ID) || !digestText.MatchString(p.Owner) || p.Difficulty > 10000 || p.Collaborators > 9007199254740991 || !validPassClass(p.Kind, p.State) {
 		return false
 	}
 	for _, energy := range []string{p.RawEnergy, p.CollabEnergy, p.EffectiveEnergy} {
@@ -338,6 +353,10 @@ func (g *gateway) usdb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resource := strings.TrimPrefix(r.URL.Path, "/api/usdb/v1/")
+	if suffix, ok := strings.CutPrefix(resource, "bitcoin/addresses/"); ok {
+		g.serveAddress(w, r, suffix)
+		return
+	}
 	if strings.HasPrefix(resource, "bitcoin/") && !strings.HasPrefix(resource, "bitcoin/blocks/") {
 		g.serveBitcoin(w, r, strings.TrimPrefix(resource, "bitcoin/"))
 		return
@@ -515,6 +534,7 @@ func (g *gateway) passDetail(ctx context.Context, id string, params map[string]a
 			return nil, invalidResponse()
 		}
 	}
+	g.resolveOwner(ctx, &result.Pass)
 	return map[string]any{"schema_version": publicSchema, "updated_at": time.Now().UTC().Format(time.RFC3339),
 		"external_state": result.State, "pass": result.Pass, "inscription": snapshot}, nil
 }
@@ -595,6 +615,8 @@ func (g *gateway) overview(ctx context.Context) (any, error) {
 			"rpc_urls": wallet.RPC, "explorer_urls": wallet.Explorer, "icon_urls": wallet.Icons, "native_currency": wallet.Currency, "sourcedao_url": g.sourcedaoURL},
 		"chain":    map[string]any{"height": strconv.FormatUint(height, 10), "hash": head.Hash, "timestamp": strconv.FormatUint(timestamp, 10)},
 		"explorer": indexed, "indexer": indexer}
+	result["bitcoin_address_capabilities"] = map[string]any{"version": 1, "miner_passes": g.ownerSlots != nil,
+		"balance": g.balanceHistory != nil, "balance_history": g.balanceHistory != nil, "transactions": false, "utxos": false, "mempool": false}
 	if g.bitcoin != nil {
 		// Discovery must not wait on Core or imply a healthy Bitcoin node.
 		result["bitcoin_version"] = 1

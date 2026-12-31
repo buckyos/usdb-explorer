@@ -42,7 +42,10 @@ func (g *gateway) historical(ctx context.Context, h uint32, snapshot, state stri
 	if g.indexer == nil || h < g.catalog.BTCOrigin {
 		return r, &publicFailure{503, "HISTORY_UNAVAILABLE"}
 	}
-	expected := map[string]string{"activation_registry_id": g.catalog.Registry, "system_state_id": state}
+	expected := map[string]string{"activation_registry_id": g.catalog.Registry}
+	if state != "" {
+		expected["system_state_id"] = state
+	}
 	if snapshot != "" {
 		expected["snapshot_id"] = snapshot
 	}
@@ -61,7 +64,7 @@ func (g *gateway) historical(ctx context.Context, h uint32, snapshot, state stri
 		scope["network_id"] != g.catalog.BTCNetwork || scope["rules_scope"] != g.catalog.RulesScope {
 		return r, invalidResponse()
 	}
-	if r.System.ID != state || snapshot != "" && s.ID != snapshot {
+	if state != "" && r.System.ID != state || snapshot != "" && s.ID != snapshot {
 		return r, changed()
 	}
 	return r, nil

@@ -298,3 +298,45 @@ def local_tls(folder, *, mirror=False, http=False):
         stack.enter_context(patch.object(source, "public_ips", return_value=[source.ipaddress.ip_address("127.0.0.1")]))
         stack.enter_context(patch.object(source.ssl, "create_default_context", return_value=client))
         yield server, ("http://127.0.0.1" if http else ORIGIN) + ":" + str(server.server_port)
+
+
+BTC_ADDRESS = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
+BTC_SCRIPT = "8b01df4e368ea28f8dc0423bcf7a4923e3a12d307c875e47a0cfbf90b5c39161"
+ADDRESS_API = "/api/usdb/v1/bitcoin/addresses/" + BTC_ADDRESS + "/"
+
+
+def address_records():
+    result = bitcoin_records()
+    capabilities = dict(version=1, balance=True, balance_history=True, miner_passes=True,
+                        mempool=False, transactions=False, utxos=False)
+    result["/api/usdb/v1/overview"].update(bitcoin_address_capabilities=capabilities)
+    data = dict(schema_version=source.SCHEMA, network="btc-mainnet", address=BTC_ADDRESS, script_hash=BTC_SCRIPT)
+    point = dict(data, btc_height=967961, bitcoin_hash="7"*64, commit="2"*64,
+                 balance_sat="123456789", history_floor=967800, balance_floor=967799)
+    result[ADDRESS_API + "balance"] = point
+    for window in (144, 1008):
+        buckets, size, end = [], window//24, point["btc_height"] + 1
+        left = max(end-window, point["history_floor"])
+        while left < end:
+            right = min(end, left+size)
+            movement = ((left//size) % 5 - 2) * 120000
+            buckets.append(dict(start=left, end=right, changes=1,
+                                in_sat=str(max(0, movement)), out_sat=str(max(0, -movement))))
+            left = right
+        balance = int(point["balance_sat"])
+        for row in reversed(buckets):
+            row["balance_sat"] = str(balance)
+            balance += int(row["out_sat"]) - int(row["in_sat"])
+        key = ADDRESS_API + f"history?height=967961&commit={point['commit']}&window={window}"
+        result[key] = dict(point, window=window, buckets=buckets)
+    rows = [dict(inscription_id=PASS if i == 0 else f"{i:064x}i0", pass_kind="standard", state="active",
+                 mint_block_height=964120, latest_event_height=967957-i) for i in range(11)]
+    owner = dict(data, btc_height=967957, bitcoin_hash=BTC_HASH, system_state_id=STATE["system_state_id"],
+                 snapshot_id=STATE["snapshot_id"], total=11, ever_valid_owner=True)
+    pin = ADDRESS_API + "passes?" + HISTORY.split("?")[1]
+    result[pin] = result[ADDRESS_API + "passes"] = dict(owner, items=rows[:10], next_cursor="1")
+    result[pin + "&cursor=1"] = dict(owner, items=rows[10:])
+    result[HISTORY] = {**PROFILE, "pass": dict(PROFILE["pass"], owner_btc_addr=BTC_ADDRESS, owner_script_hash=BTC_SCRIPT)}
+    tx = result["/api/usdb/v1/bitcoin/transactions/" + TX[2:] + "?block=" + BTC_HASH]
+    tx["outputs"][0]["address"] = tx["inputs"][0]["prevout"]["address"] = BTC_ADDRESS
+    return result

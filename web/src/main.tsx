@@ -3,13 +3,15 @@ import { createRoot } from "react-dom/client"
 import { ArrowLeftRight, ArrowRight, Bitcoin, Box, Link2, RefreshCw, Search } from "lucide-react"
 import { app, address, hash, height, identity, load, overview, readDirectory, reconcileIndex, passId, ReadError, bitcoinRef,
   type Block, type Detail, type Overview, type Page, type Tx, type Events, type BitcoinPage } from "./read"
-import {CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink, btcBlockLink} from "./shared"
-import {statuses, Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
+import {statuses, CopyValue, Panel, Info, Party, References, HistoryPager, format, short, date, money, prefix, blockLink, anchorLink, btcLink, btcBlockLink} from "./shared"
+import {Lookup, Navigation, PassCenter, PassPanel, Economics, economicLink, candidateLink} from "./explore"
 import {indexStatus, showLag, type IndexStatus} from "./index-status"
 import {current, submitSearch, trail, useRoute} from "./navigation"
 import {NetworkPicker, PublicLink} from "./network-tools"
 import {activeNetwork, preference, rememberSource} from "./networks"
 import {Portals} from "./portals"
+import {BitcoinAddress} from "./bitcoin-address"
+import {mainnetAddress} from "./bitcoin-address-read"
 import {BitcoinBrowser, BlockLookup} from "./bitcoin"
 import {corePath} from "./bitcoin-read"
 import {Trends} from "./trends"
@@ -55,6 +57,11 @@ const messages: Record<string, string> = {
   ANCHOR_NOT_FOUND: "当前索引未找到已核对的关联。回填或历史状态缺失时，仍可能有引用。",
   BITCOIN_NETWORK_MISMATCH: "Bitcoin 网络或创世哈希不匹配，已停止展示。",
   BITCOIN_UNAVAILABLE: "Bitcoin 数据源暂时不可用，无法核对区块。",
+  BALANCE_NOT_READY: "余额历史服务正在同步，暂时无法查询。",
+  BALANCE_UNSUPPORTED: "来源的余额服务暂不支持这项查询。",
+  BALANCE_PRUNED: "来源已裁剪这段余额历史。",
+  INDEXER_INCOMPATIBLE: "来源的矿工证索引暂不支持这项查询。",
+  ADDRESS_DISABLED: "当前来源未提供这项地址查询。",
   BITCOIN_DISABLED: "此来源尚未启用 Bitcoin 浏览，请选择支持此功能的数据源。",
   BITCOIN_STATS_DISABLED: "此来源尚未提供 Bitcoin 网络统计，仍可浏览区块与交易。",
   BITCOIN_PRUNED: "此来源已裁剪该区块的历史数据。请切换到保留该高度的来源。",
@@ -155,7 +162,7 @@ function useReader(route: string, sourceId: string) {
         const index = indexStatus(view, incomplete ? undefined : lag.current, unsettled)
         lag.current = incomplete ? undefined : index.observation
         set({route, data: {view, page, index}, source})
-        delay = page.core ? 60000 : 15000
+        delay = page.core || page.btcAddress ? 60000 : 15000
       } catch (error) {
         if (signal.aborted) return
         stop()
@@ -208,11 +215,12 @@ function SearchBox({bitcoin = false, indexed, core}: {bitcoin?: boolean, indexed
   const [value, setValue] = useState("")
   const [btcMode, select] = useState(bitcoin && indexed)
   const reverse = btcMode && indexed
-  const id = value.trim().toLowerCase()
-  const kind = passId(id) ? "pass" : core && id.length === 64 && bitcoinRef(id) ? "bitcoin/search" : indexed && bitcoinRef(id) && (reverse || id.length === 64) ? "btc" :
+  const btcAddress = mainnetAddress(value)
+  const id = btcAddress?.address ?? value.trim().toLowerCase()
+  const kind = btcAddress ? "bitcoin/address" : passId(id) ? "pass" : core && id.length === 64 && bitcoinRef(id) ? "bitcoin/search" : indexed && bitcoinRef(id) && (reverse || id.length === 64) ? "btc" :
     reverse ? null : height(id) ? "block" : address.test(id) ? "address" : hash.test(id) ? "search" : null
   const target = bitcoin && (kind === "block" || kind === "search") ? "anchor" : kind
-  const hint = target && {block: "USDB 区块", address: "USDB 地址", search: "交易或区块", pass: "矿工证", "bitcoin/search": "选择 Bitcoin 区块或交易", anchor: "查询区块锚点", btc:"Bitcoin 区块与 USDB 引用"}[target]
+  const hint = target && {"bitcoin/address":"Bitcoin 主网地址", block: "USDB 区块", address: "USDB 地址", search: "交易或区块", pass: "矿工证", "bitcoin/search": "选择 Bitcoin 区块或交易", anchor: "查询区块锚点", btc:"Bitcoin 区块与 USDB 引用"}[target]
   return <section className={"hero" + (bitcoin ? " bitcoin" : "")}>
     <div className="hero-content">
       <span className="eyebrow">{bitcoin ? "Bitcoin 主网 · " + activeNetwork.name + "关联" : activeNetwork.name + " · Chain ID " + identity.chain_id}</span>
@@ -227,9 +235,9 @@ function SearchBox({bitcoin = false, indexed, core}: {bitcoin?: boolean, indexed
           "请输入 USDB 区块高度、完整区块哈希或铭文 ID。" : "请输入区块高度、完整地址、哈希或铭文 ID。")
         submitSearch(prefix + target + "/" + id)
       }}>
-        <Search/><input aria-label="搜索链上数据" autoComplete="off" maxLength={80} value={value}
+        <Search/><input aria-label="搜索链上数据" autoComplete="off" maxLength={90} value={value}
           onChange={event => { setValue(event.target.value); setError("") }}
-          placeholder={reverse ? "BTC 高度、区块哈希或铭文 ID" : bitcoin ? "USDB 区块高度、区块哈希或铭文 ID" : "区块高度、完整哈希、地址或铭文 ID"} required/>
+          placeholder={reverse ? "BTC 地址、高度、区块哈希或铭文 ID" : bitcoin ? "BTC 地址、USDB 高度、区块哈希或铭文 ID" : "区块高度、完整哈希、地址或铭文 ID"} required/>
         <button className="primary">搜索</button>
       </form>
       <p role="status" className={error ? "warn" : "hint"}>{error || (id && hint) ||
@@ -436,6 +444,7 @@ function PassEvents({data, route}: {data: Events, route: string}) {
 
 function ChainPage({data, route}: {data: Data, route: string}) {
   const {view, page, index} = data
+  if (page.btcAddress) return <BitcoinAddress page={page.btcAddress} view={view} route={route} message={message}/>
   if (page.core) return <BitcoinBrowser page={page.core} view={view} route={route} message={message}/>
   const core = view.bitcoinAvailable
   const indexed = !!view.anchors

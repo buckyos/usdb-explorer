@@ -95,7 +95,7 @@ def ipv6_binding(value, exposure):
 def load_config(path, kit):
     """Normalize one private configuration without reading a node installation."""
     value = read_json(path)
-    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors", "trends", "bitcoin"})
+    fields(value, {"schema_version", "deployment_id", "network", "rpc", "ingress"}, {"resources", "faucet", "sourcedao_url", "anchors", "trends", "bitcoin", "bitcoin_addresses"})
     if value.get("sourcedao_url"):
         endpoint(value["sourcedao_url"], origin=True)
         value["sourcedao_url"] = value["sourcedao_url"].rstrip("/")
@@ -151,6 +151,20 @@ def load_config(path, kit):
             raise ValueError("anchors require testnet-v1 and a private indexer_url")
     else:
         anchors = {}
+    addresses = value.get("bitcoin_addresses", {})
+    fields(addresses, set(), {"miner_passes", "balance_history_url"})
+    if addresses and (value["network"] != "usdb-testnet-v1" or identity.get("btc_network_id") != "btc-mainnet"):
+        raise ValueError("bitcoin_addresses requires testnet-v1 with Bitcoin mainnet")
+    passes = addresses.get("miner_passes", False)
+    if type(passes) is not bool or (passes and not rpc.get("indexer_url")):
+        raise ValueError("bitcoin_addresses.miner_passes requires a boolean and a private indexer_url when enabled")
+    if "balance_history_url" in addresses:
+        bh = endpoint(addresses["balance_history_url"], origin=True)
+        if rpc["mode"] == "local-node":
+            if bh.scheme != "http" or bh.hostname not in {"127.0.0.1", "localhost", "::1"}:
+                raise ValueError("local-node balance_history_url must use HTTP loopback")
+        elif bh.scheme != "https":
+            raise ValueError("external balance_history_url requires HTTPS")
     bitcoin = value.get("bitcoin", {"enabled": False})
     fields(bitcoin, {"enabled"}, {"bitcoin_url", "auth_file"})
     if type(bitcoin["enabled"]) is not bool or (bitcoin["enabled"] and
@@ -268,6 +282,8 @@ def local_rpc_config(config, *, host):
     routes = []
     endpoints = {name: config["rpc"][name + "_url"] for name in ("read", "trace", "broadcast", "indexer")
                  if config["rpc"].get(name + "_url")}
+    if bh := config.get("bitcoin_addresses", {}).get("balance_history_url"):
+        endpoints["balance-history"] = bh
     if core := bitcoin_source(config):
         endpoints["bitcoin"] = core["bitcoin_url"]
     for route, url in endpoints.items():
@@ -525,6 +541,12 @@ def compose_document(config, identity, lock, root):
         gateway["environment"]["BITCOIN_UPSTREAM"] = (
             "http://rpc-relay:8080/bitcoin" if rpc["mode"] == "local-node" else core["bitcoin_url"])
         gateway["volumes"].append(f"{core['auth_file']}:/config/bitcoin.auth:ro")
+    addresses = config.get("bitcoin_addresses", {})
+    if addresses.get("miner_passes"):
+        services["gateway"]["environment"]["BITCOIN_MINER_PASSES"] = "1"
+    if bh := addresses.get("balance_history_url"):
+        services["gateway"]["environment"]["BALANCE_HISTORY_UPSTREAM"] = (
+            "http://rpc-relay:8080/balance-history" if rpc["mode"] == "local-node" else bh)
     if config.get("bitcoin", {}).get("enabled"):
         services["gateway"]["environment"]["BITCOIN_BROWSE"] = "1"
     if ingress.get("bind_address_ipv6"):

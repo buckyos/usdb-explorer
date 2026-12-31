@@ -1,9 +1,11 @@
+import {BitcoinParty} from "./bitcoin-address"
+import {mainnetAddress} from "./bitcoin-address-read"
 import {submitSearch} from "./navigation"
 import {activeNetwork} from "./networks"
 import {useEffect, useRef, useState} from "react"
 import {ArrowRight, ArrowLeftRight, BadgeCheck, Bitcoin, Box, ChartPie, ChevronDown, GitBranch, ListOrdered, ChartNoAxesCombined, Search, Star, Zap} from "lucide-react"
 import {bitcoinRef, hash, height, identity, passId, snapshotPath, type Candidates, type MinerPass, type Overview, type Page} from "./read"
-import {CopyValue, Panel, Info, Party, References, format, short, date, money, prefix, blockLink, anchorLink, btcLink, btcBlockLink} from "./shared"
+import {statuses, CopyValue, Panel, Info, Party, References, format, short, date, money, prefix, blockLink, anchorLink, btcLink, btcBlockLink} from "./shared"
 import {Follow} from "./favorites"
 
 export function Navigation({active}: {active: string}) {
@@ -52,7 +54,7 @@ const currentPass = (id: string) => prefix + "pass/" + id
 export function Lookup({view, candidates, historical}: {view?: Overview, candidates?: Candidates, historical?: boolean}) {
   const [error, setError] = useState("")
   const [input, setInput] = useState("")
-  const id = input.trim().toLowerCase()
+  const id = input.trim().toLowerCase(), address = mainnetAddress(input)
   return <section className={"hero lookup" + (view ? " finance" : "")}>
     <div className="hero-content">
       <span className="eyebrow">{view ? activeNetwork.name + " · 单块核验" : "Bitcoin 主网 · " + (historical ? "历史快照" : "当前快照")}</span>
@@ -62,15 +64,17 @@ export function Lookup({view, candidates, historical}: {view?: Overview, candida
         if (view) {
           if (!hash.test(id) && !height(id)) return setError("请输入 USDB 区块高度或完整区块哈希。")
           submitSearch(economicLink(id))
+        } else if (address) {
+          submitSearch(prefix + "bitcoin/address/" + address.address + (historical && candidates ? "/" + snapshotPath(candidates) : ""))
         } else if (passId(id)) {
           submitSearch(historical && candidates ? passLink(id, candidates) : currentPass(id))
         } else if (height(id) && bitcoinRef(id) && Number(id) >= identity.btc_index_origin_height) {
           submitSearch(prefix + "passes/" + id)
-        } else setError("请输入铭文 ID 或不低于 " + format(String(identity.btc_index_origin_height)) + " 的 BTC 高度。")
+        } else setError("请输入铭文 ID、Bitcoin 主网地址或不低于 " + format(String(identity.btc_index_origin_height)) + " 的 BTC 高度。")
       }}>
-        <Search/><input aria-label={view ? "查询区块经济" : "查询矿工证"} required maxLength={80}
+        <Search/><input aria-label={view ? "查询区块经济" : "查询矿工证"} required maxLength={90}
           value={input} autoComplete="off" onChange={e => {setInput(e.target.value);setError("")}}
-          placeholder={view ? "USDB 高度或区块哈希" : "铭文 ID 或 BTC 高度"}/>
+          placeholder={view ? "USDB 高度或区块哈希" : "铭文 ID、BTC 地址或高度"}/>
         <button className="primary">{view ? "核验" : "查询"}</button>
       </form>
       <p role="status" className={error ? "warn" : "hint"}>{error || (view ?
@@ -129,11 +133,12 @@ export function PassCenter({data, route, indexed, core}: {data: Candidates, rout
   </>
 }
 
-export const statuses: Record<string, string> = {active:"活跃", dormant:"休眠", consumed:"已消费", burned:"已销毁", invalid:"无效"}
 export function PassPanel({pass, historical = false, pinned = false, indexed, core}: {
   pass: MinerPass, historical?: boolean, pinned?: boolean, indexed: boolean, core: boolean
 }) {
   const {stats} = pass
+  const owner = pass.owner && (pass.ownerVerified ? <BitcoinParty value={pass.owner} pin={snapshotPath(pass)}/> :
+    <CopyValue value={pass.owner}/>)
   return <Panel label={historical ? "出块时的矿工证" : pinned ? "历史矿工证" : "当前矿工证"} extra={statuses[pass.status]}>
     <Follow kind="pass" id={pass.id}/>
     <Info rows={[["铭文 ID", <CopyValue value={pass.id}/>], ["类型", pass.kind === "standard" ? "标准" : "协作"],
@@ -142,8 +147,9 @@ export function PassPanel({pass, historical = false, pinned = false, indexed, co
     {stats ? <Info rows={[["原始能量", format(stats.raw)], ["协作贡献", format(stats.contribution)],
       ["贡献能量的协作证", format(stats.count) + " 张"], ["等级", "Lv. " + stats.level], ["难度因子", format(stats.bps) + " bps"]]}/> :
       <p className="warning">数据源未提供能量构成与等级。</p>}
-    <Info rows={[["BTC 持有人地址", pass.owner ? <CopyValue value={pass.owner}/> : "地址映射不可用"],
+    <Info rows={[["BTC 持有人地址", owner || "地址映射不可用"],
       ["USDB 奖励地址", pass.reward ? <Party id={pass.reward} full/> : "未提供"]]}/>
+    {!pass.owner && pass.ownerHash && <Info rows={[["持有人脚本哈希", <CopyValue value={pass.ownerHash}/>]]}/>}
     {pass.leader && <Info rows={[["协作主证", <a href={passLink(pass.leader, pass)}>{pass.leader}</a>]]}/>}
     {pass.leaderAddress && <Info rows={[["主证 BTC 地址", <CopyValue value={pass.leaderAddress}/>]]}/>}
     {!!pass.previous.length && <Info rows={[["前序铭文", <span className="neighbors">{pass.previous.map((id,i) =>

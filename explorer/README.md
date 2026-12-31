@@ -455,6 +455,8 @@ python3 explorer/package_release.py --version 0.2.0 \
 
 [Bitcoin v1 配置、契约与回退](../docs/client/bitcoin.md)说明如何接入独立的 Bitcoin Core，读取主网状态、最近区块、区块详情和已确认交易。查看[费率、内存池和挖矿统计](../docs/client/bitcoin.md#网络统计)时，专用账号可另行授权 `getmempoolinfo`、`estimatesmartfee` 和 `getnetworkhashps`。`bitcoin.enabled` 默认关闭，与 `anchors.enabled` 独立。已有锚点读取账号需另行授权新增方法。无需向客户端开放 Core RPC。
 
+[Bitcoin 地址与矿工证](../docs/client/bitcoin-addresses.md#运维启用)使用独立的 `bitcoin_addresses` 配置。可分别开启按持有人反查矿工证，以及从私有 Balance History 读取稳定余额与区间资金流。两项均默认关闭，无需启用 `bitcoin.enabled` 或额外运行完整地址索引。
+
 ## USDB 网络概览与矿工证
 
 本分支新增 `/usdb` 与 `/usdb/passes`。同机模式默认通过私有通道访问索引器 `127.0.0.1:28020`；

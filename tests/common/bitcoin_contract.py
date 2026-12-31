@@ -6,8 +6,9 @@ import sys
 from explorer_client import HEAD, POLICY, ROOT, source
 
 
-def check(responses):
-    schema = json.loads((ROOT / "docs/client/bitcoin.schema.json").read_text())
+def check(responses, addresses=False):
+    name = "bitcoin-address.schema.json" if addresses else "bitcoin.schema.json"
+    schema = json.loads((ROOT / "docs/client" / name).read_text())
     try:
         from jsonschema import Draft202012Validator
     except ImportError:
@@ -21,6 +22,17 @@ def check(responses):
     public = dict(responses)
     public["/api/usdb/v1/overview"] = dict(HEAD, bitcoin_version=1, bitcoin_stats_version=1, explorer={"status": "unavailable"})
     client.fetch = public.__getitem__
+    if addresses:
+        public["/api/usdb/v1/overview"] = dict(HEAD, bitcoin_address_capabilities=dict(
+            version=1, balance=True, miner_passes=True, balance_history=True), explorer={"status": "unavailable"})
+        for path, sample in responses.items():
+            _, address, tail = path.rsplit("/", 2)
+            kind, _, params = tail.partition("?")
+            op = dict(balance="btc-balance", passes="btc-owner", history="btc-history")[kind]
+            request = source.PREFIX + op + "?address=" + address + ("&" + params if params else "")
+            if client.read(request) != sample:
+                raise ValueError(f"Gateway and Worker disagree on {kind}")
+        return
     block, tx = f"{12:064x}", f"{200:064x}"
     for request in ("btc-status", "btc-stats", "btc-blocks", f"btc-blocks?cursor={block}.12.10", "btc-block?ref=12",
                     f"btc-block?ref={block}&cursor={block}.25", f"btc-tx?ref={tx}",
@@ -34,4 +46,4 @@ def check(responses):
 
 
 if __name__ == "__main__":
-    check(json.load(sys.stdin))
+    check(json.load(sys.stdin), sys.argv[1:] == ["addresses"])

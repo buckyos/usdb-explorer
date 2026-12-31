@@ -86,6 +86,7 @@ def probe(policy, deadline):
                     core = "syncing"
     return dict(network=policy["network"], head=head["chain"]["height"], indexed=index["height"],
                 miner=head["indexer"]["status"], anchors=anchors.get("status", "unavailable"),
+                bitcoin_address_capabilities=head.get("bitcoin_address_capabilities"),
                 bitcoin=bool(anchors.get("tip")) or core == "ready", bitcoin_browse=core, trends=trends)
 
 

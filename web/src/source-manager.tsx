@@ -1,9 +1,11 @@
 import {useEffect, useRef, useState} from "react"
 import {CheckCircle2, Pencil, Plus, Trash2} from "lucide-react"
 import {identity, session, validSource, type Directory, type Entry} from "./networks"
+import {addressCapabilities} from "./bitcoin-address-read"
 import {date, format} from "./shared"
 
 type Probe = {
+  bitcoin_address_capabilities?: unknown
   ticket: string, until: number, checked_at: number, elapsed_ms: number,
   head: string, indexed: string, miner: string, anchors: string, bitcoin: boolean, bitcoin_browse: string, trends: string
 }
@@ -55,6 +57,11 @@ function readProbe(data: Probe & {network: Record<string, unknown>}) {
   return data
 }
 
+export function AddressFeatures({caps}: {caps:ReturnType<typeof addressCapabilities>}) {
+  const names = [caps.passes && "矿工证", caps.balance && "稳定余额", caps.balance && caps.history && "资金流"].filter(Boolean)
+  return <small>BTC 地址 · {names.length ? names.join("、") + "（来源声明）" : "未提供查询接口"}</small>
+}
+
 function ProbeResult({result}: {result: Probe}) {
   const index = result.anchors === "ready" ? "就绪" : result.anchors === "backfilling" ? "回填中" : "待就绪或未提供"
   return <div className="source-result">
@@ -68,6 +75,7 @@ function ProbeResult({result}: {result: Probe}) {
       result.trends === "partial" ? "部分可用" : result.trends === "collecting" ? "采集中" : "暂不可用"}</small>
     {result.bitcoin_browse !== "disabled" && <small>Bitcoin 浏览接口 · {result.bitcoin_browse === "ready" ? "节点就绪" :
       result.bitcoin_browse === "syncing" ? "节点尚未就绪" : "暂时无法核对"}</small>}
+    <AddressFeatures caps={addressCapabilities(result.bitcoin_address_capabilities)}/>
     <small>选配功能缺失不影响基础浏览。请在 2 分钟内保存。</small>
   </div>
 }

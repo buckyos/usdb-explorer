@@ -3,6 +3,7 @@ module github.com/buckyos/usdb-explorer/gateway
 go 1.26.0
 
 require (
+	github.com/btcsuite/btcd/btcutil v1.1.6
 	github.com/ethereum/go-ethereum v1.17.5
 	modernc.org/sqlite v1.59.0
 )

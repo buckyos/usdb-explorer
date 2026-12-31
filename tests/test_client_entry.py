@@ -14,7 +14,7 @@ import tempfile
 import time
 import unittest
 
-from common.explorer_client import HASH, ROOT, TX, bitcoin_records, records, running
+from common.explorer_client import HASH, ROOT, TX, BTC_ADDRESS, ADDRESS_API, address_records, records, running
 from common.live_explorer import PREFIX, PUBLIC, Live
 from public_config import nginx_config
 
@@ -196,12 +196,15 @@ class Entry(unittest.TestCase):
                         page.reload()
                         page.wait_for_function("path => document.querySelector('.portals a')?.href.startsWith(path)", arg=base + classic)
             if not LIVE:
-                server.data.update(bitcoin_records())
+                server.data.update(address_records())
                 page.goto(base + "/explorer/" + PREFIX + "bitcoin")
                 page.locator(".btc-stats-link").click()
                 page.get_by_text("确认费率估算", exact=True).wait_for()
                 page.get_by_text("1.25 ZH/s", exact=True).wait_for()
                 self.assertEqual([path for path, _ in server.seen].count("/api/usdb/v1/bitcoin/stats"), 1)
+                page.goto(base + "/explorer/" + PREFIX + "bitcoin/address/" + BTC_ADDRESS)
+                page.locator(".balance-detail").wait_for()
+                self.assertEqual([path for path, _ in server.seen].count(ADDRESS_API+"balance"), 1)
             browser.close()
 
 

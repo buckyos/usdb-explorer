@@ -6,12 +6,12 @@ const genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26
 const maxSats = 21000000n * 100000000n
 const steps = {stats: "btc-stats", status: "btc-status", blocks: "btc-blocks", block: "btc-block", transactions: "btc-tx"}
 
-function uint(value: unknown, min = 0, max = 0xffffffff) {
+export function uint(value: unknown, min = 0, max = 0xffffffff) {
   check(typeof value === "number" && Number.isInteger(value) && value >= min && value <= max)
   return value
 }
 
-function sats(value: unknown) {
+export function sats(value: unknown) {
   check(typeof value === "string" && BigInt(decimal(value)) <= maxSats)
   return value
 }

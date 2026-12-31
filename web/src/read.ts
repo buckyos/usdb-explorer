@@ -1,9 +1,10 @@
 import {app, identity, registry, session, ReadError, type ReadScope} from "./networks"
 export {app, identity, ReadError} from "./networks"
 
-import {check, object, text, decimal, timestamp, get, height, digest, bitcoinRef, type RecordData} from "./read-common"
+import {check, object, text, decimal, timestamp, get, height, digest, bitcoinRef, passId, type RecordData} from "./read-common"
+import {mainnetAddress, addressCapabilities, readAddress, type AddressPage} from "./bitcoin-address-read"
 import {matchAnchor, readBitcoin, type CorePage} from "./bitcoin-read"
-export {readDirectory, height, bitcoinRef} from "./read-common"
+export {readDirectory, height, bitcoinRef, passId, snapshotPath} from "./read-common"
 
 type Operation = Listing | "pass" | "economics" | "overview" | "block" | "transaction" | "address"
 export const hash = /^0x[0-9a-f]{64}$/
@@ -12,8 +13,6 @@ export const address = /^0x[0-9a-f]{40}$/i
 type CallListing = "internal-transactions" | "address-internal-transactions" | "transaction-internal-transactions"
 type Listing = "blocks" | "transactions" | "block-transactions" | "address-transactions" | "accounts" | CallListing
 type Selection = {height: string, state: string}
-export const passId = (value: string) =>
-  /^[0-9a-f]{64}i(0|[1-9]\d{0,9})$/.test(value) && BigInt(value.slice(65)) < 2n ** 32n
 const callFields = ["block_number", "transaction_index", "index", "items_count"]
 const cursorFields: Record<Listing, string[]> = {
   accounts: ["hash", "fetched_coin_balance", "transactions_count", "items_count"],
@@ -120,6 +119,7 @@ async function sampleOverview(scope: ReadScope) {
     if (btc.btc_height !== null) committed = decimal(btc.btc_height, 32)
   }
   return {auth: session(data.client_session, scope.sourceId), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
+    addresses: addressCapabilities(data.bitcoin_address_capabilities),
     bitcoinAvailable: data.bitcoin_version === 1,
     bitcoinStats: data.bitcoin_version === 1 && data.bitcoin_stats_version === 1, stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
 }
@@ -227,12 +227,14 @@ function profile(row: RecordData, candidate = false) {
     stats = {level: decimal(level, 8), bps: decimal(bps, 32), count: decimal(count, 53),
       raw: decimal(row.raw_energy, 128), contribution: decimal(row.collab_contribution, 128)}
   }
-  return {id: inscriptionId(row.pass_id), kind, status, stats, energy: decimal(row.effective_energy, 128),
-    owner: btcAddress(row.owner_btc_addr), reward: row.usdb_main == null ? null : text(row.usdb_main, address)}
+  const owner = btcAddress(row.owner_btc_addr)
+  const ownerHash = row.owner_script_hash == null ? undefined : text(row.owner_script_hash, digest)
+  const verified = owner && ownerHash && mainnetAddress(owner)?.script === ownerHash
+  return {ownerHash, ownerVerified:!!verified, id: inscriptionId(row.pass_id), kind, status, stats, energy: decimal(row.effective_energy, 128),
+    owner:ownerHash && !verified ? null : owner, reward: row.usdb_main == null ? null : text(row.usdb_main, address)}
 }
 
-type Snapshot = ReturnType<typeof stateRef> & {btcHash: string}
-export const snapshotPath = (ref: Snapshot) => [ref.height, ref.state, ref.snapshot, ref.btcHash].join("/")
+export type Snapshot = ReturnType<typeof stateRef> & {btcHash: string}
 function pinned(parts: string[]): Snapshot {
   const [n, state, snapshot, btcHash] = parts
   check(parts.length === 4 && height(n) && bitcoinRef(n) && Number(n) >= identity.btc_index_origin_height &&
@@ -565,7 +567,7 @@ export type TrendData = Awaited<ReturnType<typeof trends>>
 export type Page = {
   trends?: TrendData,
   accounts?: ReturnType<typeof accountPage>, calls?: InternalCall[], callSubject?: Detail,
-  bitcoin?: BitcoinPage, core?: CorePage, events?: Events,
+  btcAddress?: AddressPage, bitcoin?: BitcoinPage, core?: CorePage, events?: Events,
   blocks?: Block[], txs?: Tx[], details?: Detail[], partial?: boolean, next?: string, issue?: string,
   candidates?: Candidates, pass?: MinerPass, anchor?: Awaited<ReturnType<typeof anchor>>, blockError?: string, txError?: string,
 }
@@ -616,6 +618,10 @@ export async function reconcileIndex(sample: Sample, blocks: Block[], scope: Rea
 export async function load(route: string, view: Overview, scope: ReadScope): Promise<Page> {
   const [path, page = "", ...extras] = route.split("?")
   check(!extras.length && (!route.includes("?") || page.length > 0), "INVALID_QUERY")
+  if (path.startsWith("bitcoin/address/")) {
+    const [, , address, ...parts] = path.split("/")
+    return {btcAddress: await readAddress(address, parts.length ? pinned(parts) : undefined, page, view, scope)}
+  }
   if ((path === "bitcoin" && view.bitcoinAvailable) || path.startsWith("bitcoin/")) {
     check(view.bitcoinAvailable, "BITCOIN_DISABLED")
     return {core: await readBitcoin(path, page, view, scope)}

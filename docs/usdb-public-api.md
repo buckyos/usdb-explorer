@@ -23,10 +23,15 @@ See [Faucet API](faucet-api.md) and [operator handbook](handbook/faucet.md).
 | `/bitcoin/blocks` | optional `cursor` | Up to ten consecutive Bitcoin block headers |
 | `/bitcoin/block/{ref}` | optional `cursor` | Canonical Bitcoin block and up to 25 transaction IDs |
 | `/bitcoin/transactions/{txid}` | optional `block`, `cursor` | Confirmed transaction with paginated inputs and outputs |
+| `/bitcoin/addresses/{address}/passes` | optional `height,state` together, required for `cursor` | Up to 10 passes held at the pinned height, ordered by latest event |
+| `/bitcoin/addresses/{address}/balance` | none | Stable balance in sat, height, BTC hash, commit and retention floors |
+| `/bitcoin/addresses/{address}/history` | required `height,commit,window` | Up to 24 buckets over 144 or 1008 blocks, clipped to retained history |
 | `/bitcoin/blocks/{ref}` | optional `cursor` | Bitcoin block, USDB reference count, covered range and up to 25 canonical USDB blocks |
 | `/passes/{inscription_id}/history` | required `height,state`, optional `cursor` | Pinned lifecycle events ordered by descending BTC height and event ID |
 
 The [Bitcoin browser](client/bitcoin.md) advertises `overview.bitcoin_version=1`. Request `/bitcoin/stats` only when `overview.bitcoin_stats_version=1` is also present. Estimates have fixed targets of 2, 6 and 12 blocks. A missing rate means no estimate is available. Use the returned `blocks` for the actual horizon, and divide `sat_kvb` by 1,000 to display sat/vB. Mempool totals represent one node at the indicated sample time. The [response schema](client/bitcoin.schema.json) defines the public fields.
+
+For [address reads](client/bitcoin-addresses.md), check `overview.bitcoin_address_capabilities.version=1` and the corresponding `miner_passes`, `balance` or `balance_history` flag independently of Core. Mainnet addresses only. History uses half-open block intervals and sums positive and negative block deltas separately. Read the [address schema](client/bitcoin-address.schema.json) for field types. A balance can be available without retained history. No additional public RPC methods are enabled.
 
 The [optional anchor index](client/anchor-index.md) adds `overview.anchors` and the last two routes. A missing summary means the extension is disabled or unavailable on that gateway version. A configured Bitcoin Core supplies the optional mainnet tip and block headers. Without Core, search is limited to historically matched bindings. Missing evidence never means zero references. Bitcoin references use uint32 heights or 64 lowercase hex digits without a prefix. Follow `next_cursor` using the returned `bitcoin_hash`. Its coverage ends at the pinned USDB hash. Pass events require the original height and system state on every page. Check the returned snapshot and Bitcoin hash against the selected profile. Discard the page on `STATE_CHANGED`.
 

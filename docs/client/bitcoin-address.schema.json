@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bitcoin mainnet address projections",
+  "type": "object",
+  "required": ["schema_version", "network", "address", "script_hash", "btc_height", "bitcoin_hash"],
+  "properties": {
+    "schema_version": {"const": "usdb-explorer-public:v1"},
+    "network": {"const": "btc-mainnet"},
+    "address": {"type": "string", "pattern": "^([13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[ac-hj-np-z02-9]{11,87})$"},
+    "script_hash": {"$ref": "#/$defs/hash"},
+    "btc_height": {"$ref": "#/$defs/height"},
+    "bitcoin_hash": {"$ref": "#/$defs/hash"}
+  },
+  "oneOf": [
+    {
+      "required": ["snapshot_id", "system_state_id", "total", "ever_valid_owner", "items"],
+      "properties": {
+        "snapshot_id": {"$ref": "#/$defs/hash"},
+        "system_state_id": {"$ref": "#/$defs/hash"},
+        "ever_valid_owner": {"type": "boolean"},
+        "total": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "next_cursor": {"type": "string", "pattern": "^[1-9][0-9]{0,4}$"},
+        "items": {
+          "type": "array", "maxItems": 10,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["inscription_id", "pass_kind", "state", "mint_block_height", "latest_event_height"],
+            "properties": {
+              "inscription_id": {"type": "string", "pattern": "^[0-9a-f]{64}i(0|[1-9][0-9]{0,9})$"},
+              "pass_kind": {"enum": ["standard", "collab"]},
+              "state": {"enum": ["active", "dormant", "consumed", "burned", "invalid"]},
+              "mint_block_height": {"$ref": "#/$defs/height"},
+              "latest_event_height": {"$ref": "#/$defs/height"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "required": ["commit", "balance_sat", "balance_floor", "history_floor"],
+      "dependentRequired": {"window": ["buckets"], "buckets": ["window"]},
+      "properties": {
+        "commit": {"$ref": "#/$defs/hash"},
+        "balance_sat": {"$ref": "#/$defs/sat"},
+        "balance_floor": {"$ref": "#/$defs/height"},
+        "history_floor": {"$ref": "#/$defs/height"},
+        "window": {"enum": [144, 1008]},
+        "buckets": {
+          "type": "array", "minItems": 1, "maxItems": 24,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["start", "end", "changes", "balance_sat", "in_sat", "out_sat"],
+            "properties": {
+              "start": {"$ref": "#/$defs/height"},
+              "end": {"$ref": "#/$defs/height"},
+              "changes": {"type": "integer", "minimum": 0, "maximum": 42},
+              "balance_sat": {"$ref": "#/$defs/sat"},
+              "in_sat": {"$ref": "#/$defs/sat"},
+              "out_sat": {"$ref": "#/$defs/sat"}
+            }
+          }
+        }
+      }
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "height": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "sat": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,16})$"}
+  }
+}

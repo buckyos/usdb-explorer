@@ -2,7 +2,7 @@
 
 [M0 评审](README.md) · [双部署架构](architecture.md) · [现有公共接口](../usdb-public-api.md) · [网络契约](../network-contract.md)
 
-网站和 [BuckyOS 开发版](m2.md)共用十八项基础读取操作和五项可选的 [Bitcoin 主网读取操作](bitcoin.md#浏览与分享)。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
+网站和 [BuckyOS 开发版](m2.md)共用十八项基础读取操作、五项可选的 [Bitcoin 主网读取操作](bitcoin.md#浏览与分享)和三项[地址读取操作](bitcoin-addresses.md)。区块、交易、块内交易、地址活动、账户排行、内部交易、Bitcoin 引用、候选矿工证和矿工证事件均可分页。单块经济报告通过经济页与[双链锚点页](dual-chain.md)按需读取。
 
 ## 数据源与网络
 
@@ -82,6 +82,16 @@ M5.3 的[数据源管理](networks.md#app-自主数据源)只在 App 中开放�
 | `btc-blocks` | 可选 `cursor` | `/api/usdb/v1/bitcoin/blocks` | 每页 10 个区块头 |
 | `btc-block` | `ref`，可选 `cursor` | `/api/usdb/v1/bitcoin/block/{ref}` | 区块和每页 25 个交易 ID |
 | `btc-tx` | `ref`，可选 `block,cursor` | `/api/usdb/v1/bitcoin/transactions/{ref}` | 已确认交易，输入、输出各 25 条 |
+
+### Bitcoin 地址
+
+使用独立的 `overview.bitcoin_address_capabilities.version=1`。以下接口无需 `bitcoin_version`、区块浏览器索引或 USDB 关联索引。Worker 将地址从查询参数转到固定的路径段，其他参数保持同名。客户端和 Gateway 按 Bitcoin 主网校验地址及脚本哈希，Worker 校验地址格式、与请求的一致性及[响应结构](bitcoin-address.schema.json)。新来源探测只报告能力声明，不发出地址查询。
+
+| Worker 操作 | 参数 | Gateway 路径 | 必需能力 |
+| --- | --- | --- | --- |
+| `btc-owner` | `address`，固定快照时加 `height,state`，续页再加 `cursor` | `/api/usdb/v1/bitcoin/addresses/{address}/passes` | `miner_passes` |
+| `btc-balance` | `address` | `/api/usdb/v1/bitcoin/addresses/{address}/balance` | `balance` |
+| `btc-history` | `address,height,commit,window` | `/api/usdb/v1/bitcoin/addresses/{address}/history` | `balance_history`，先从余额读取高度与提交 |
 
 ### 双链查询与续页
 

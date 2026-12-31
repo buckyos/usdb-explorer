@@ -188,6 +188,8 @@ type bucket struct {
 	updated time.Time
 }
 type gateway struct {
+	balanceHistory             *gateway
+	ownerSlots, balanceSlots   chan struct{}
 	bitcoin                    *bitcoinBrowser
 	trends                     *trendSampler
 	anchors                    *anchorIndex
@@ -449,6 +451,24 @@ func main() {
 		g.indexer, err = newGateway(upstream, g.chainID, g.genesis)
 		if err != nil || !g.catalog.valid(g) {
 			log.Fatal("Invalid private USDB indexer configuration")
+		}
+	}
+	if enabled, bh := os.Getenv("BITCOIN_MINER_PASSES"), os.Getenv("BALANCE_HISTORY_UPSTREAM"); enabled != "" || bh != "" {
+		if !g.catalog.valid(g) || g.catalog.Bundle != "usdb-testnet-v1" || g.catalog.BTCNetwork != "btc-mainnet" {
+			log.Fatal("Unsupported Bitcoin address network")
+		}
+		if enabled != "" {
+			if enabled != "1" || g.indexer == nil {
+				log.Fatal("Bitcoin miner passes require a private Indexer")
+			}
+			g.ownerSlots = make(chan struct{}, 2)
+		}
+		if bh != "" {
+			g.balanceHistory, err = newGateway(bh, g.chainID, g.genesis)
+			if err != nil {
+				log.Fatal("Invalid private Balance History configuration")
+			}
+			g.balanceSlots = make(chan struct{}, 2)
 		}
 	}
 	if writer := os.Getenv("BROADCAST_UPSTREAM"); writer != "" && writer != g.upstream {

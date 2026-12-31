@@ -44,6 +44,7 @@ function describe(route: string, page?: Page) {
     case "anchor": return {active: "bitcoin", label: "USDB 锚点", parent: bitcoin}
     case "btc": return {active: "bitcoin", label: "区块 " + suffix, parent: bitcoin}
     case "bitcoin": {
+      if (id === "address") return {active: kind, parent: bitcoin, label: "地址详情"}
       if (id === "stats") return {active: kind, parent: bitcoin, label: "网络统计"}
       const core = page?.core
       if (core?.kind === "tx") return {active: kind, group: bitcoin.label, label: "交易 " + short(core.id),
@@ -70,7 +71,7 @@ function originKind(route: string) {
   const path = route.split("?")[0]
   if (path.endsWith("/internal-transactions")) return "internal-transactions"
   if (path === "bitcoin/stats") return path
-  if (/^bitcoin\/(search|tx|block)\//.test(path)) return path.split("/").slice(0, 2).join("/")
+  if (/^bitcoin\/(search|tx|block|address)\//.test(path)) return path.split("/").slice(0, 2).join("/")
   return path.split("/")[0]
 }
 
@@ -105,8 +106,9 @@ export function useRoute(sourceId: string) {
         change()
         return
       }
-      // Pin the live ranking before following a row or continuing to its next page.
-      const back = current() === "passes" ? link.dataset.return : undefined
+      // Keep Back on the same snapshot after leaving a live list.
+      const live = current() === "passes" || /^bitcoin\/address\/[a-zA-Z0-9]+$/.test(current())
+      const back = live ? link.dataset.return : undefined
       const {offset, total, energy, id, rankOffset} = link.dataset
       const paging = link.hasAttribute("data-next") ? {previous: true, rankOffset,
         continuation: total ? {offset, total, energy, id} : undefined} : {}

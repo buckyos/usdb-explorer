@@ -2,6 +2,7 @@ import {useState, type ReactNode} from "react"
 import {ArrowRight, Copy} from "lucide-react"
 import {identity, type MinerPass} from "./read"
 
+export const statuses: Record<string, string> = {active:"活跃", dormant:"休眠", consumed:"已消费", burned:"已销毁", invalid:"无效"}
 export const format = (n: string) => BigInt(n).toLocaleString("en-US")
 export const short = (id: string) => id.slice(0, 8) + "…" + id.slice(-6)
 export const date = (iso: string) => new Date(iso).toISOString().replace("T", " ").slice(0, 19) + " UTC"
@@ -58,6 +59,6 @@ export function HistoryPager({route, path, next}: {route: string, path: string, 
   return <div className="pager">
     {route.includes("?") && <a href={path}>第一页</a>}
     {route.includes("?") && history.state?.previous && <button onClick={() => history.back()}>上一页</button>}
-    {next && <a data-next href={path+"?cursor="+next}>下一页 <ArrowRight/></a>}
+    {next && <a data-next data-return={path} href={path+"?cursor="+next}>下一页 <ArrowRight/></a>}
   </div>
 }

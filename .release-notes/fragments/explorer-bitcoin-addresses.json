@@ -1,0 +1,22 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-bitcoin-addresses",
+  "type": "added",
+  "scopes": ["gateway", "deployment", "explorer", "documentation", "testing"],
+  "summary": "网站和 BuckyOS App 新增 Bitcoin 地址查询、关联矿工证、稳定余额和区块资金流",
+  "details": [
+    "支持搜索 Bitcoin 主网地址，从交易输入输出进入地址页，按历史快照分页查看持有的矿工证。持有人地址可核对时可从矿工证返回地址页。",
+    "可独立启用 Balance History，查看稳定余额和最近 144 或 1008 块的余额变化。按实际保留范围展示区块净增减。数据源未提供、同步中或被裁剪时分别提示。",
+    "新增能力默认关闭。旧来源不接收新的地址请求。无需安装额外地址索引，也不增加公开 RPC 方法。"
+  ],
+  "operator_actions": [
+    "需要启用地址能力时，按 docs/client/bitcoin-addresses.md 配置 bitcoin_addresses，执行 down、prepare --replace、preflight、up 和 check，另用已知主网地址验证对应面板。回退旧 CLI 前移除新增配置节。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

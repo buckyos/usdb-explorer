@@ -72,5 +72,9 @@ export function get(path: string, scope: ReadScope) {
   return request(sourcePath(path, scope.sourceId), scope.signal)
 }
 
+export const passId = (value: string) =>
+  /^[0-9a-f]{64}i(0|[1-9]\d{0,9})$/.test(value) && BigInt(value.slice(65)) < 2n ** 32n
+export const snapshotPath = (ref: {height:string, state:string, snapshot:string, btcHash:string}) =>
+  [ref.height, ref.state, ref.snapshot, ref.btcHash].join("/")
 export const digest = /^[0-9a-f]{64}$/
 export const bitcoinRef = (ref: string) => digest.test(ref) || (height(ref) && BigInt(ref) < 2n ** 32n)

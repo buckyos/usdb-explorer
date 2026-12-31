@@ -87,6 +87,50 @@ class LiveTrends(unittest.TestCase):
 
 
 @unittest.skipUnless(ORIGIN, "requires a designated live Explorer")
+@unittest.skipUnless(os.getenv("EXPLORER_LIVE_BTC_ADDRESS"), "requires a designated mainnet address")
+class LiveBitcoinAddress(unittest.TestCase):
+    def test_address(self):
+        live = Live(ORIGIN)
+        address = os.environ["EXPLORER_LIVE_BTC_ADDRESS"]
+        caps = live.head().get("bitcoin_address_capabilities", {})
+        self.assertTrue(caps.get("miner_passes") or caps.get("balance"))
+        scripts = set()
+
+        def query(op, **params):
+            args = source.request_path(source.PREFIX + op + "?" + urlencode(dict(address=address, **params)))
+            data = source.address_page(*args, live.read(args[2]), NETWORK)
+            scripts.add(data["script_hash"])
+            return data
+
+        if caps.get("miner_passes"):
+            owner = query("btc-owner")
+            pin = dict(height=owner["btc_height"], state=owner["system_state_id"])
+            self.assertEqual(query("btc-owner", **pin), owner)
+            if "next_cursor" in owner:
+                next_page = query("btc-owner", **pin, cursor=owner["next_cursor"])
+                self.assertEqual(next_page["snapshot_id"], owner["snapshot_id"])
+                self.assertEqual(next_page["total"], owner["total"])
+                self.assertFalse({p["inscription_id"] for p in owner["items"]}.intersection(
+                    p["inscription_id"] for p in next_page["items"]))
+            if owner["items"]:
+                pass_id = owner["items"][0]["inscription_id"]
+                path = "/api/usdb/v1/passes/" + pass_id + "?" + urlencode(pin)
+                profile = source.pass_detail(live.read(path), pass_id, path, POLICY)
+                self.assertEqual(profile["external_state"]["snapshot_id"], owner["snapshot_id"])
+                self.assertEqual(profile["pass"]["owner_script_hash"], owner["script_hash"])
+                if profile["pass"]["owner_btc_addr"]:
+                    self.assertEqual(profile["pass"]["owner_btc_addr"], address)
+        if caps.get("balance"):
+            point = query("btc-balance")
+            if caps.get("balance_history") and point["history_floor"] <= point["btc_height"]:
+                for window in (144, 1008):
+                    series = query("btc-history", height=point["btc_height"], commit=point["commit"], window=window)
+                    self.assertEqual(series["bitcoin_hash"], point["bitcoin_hash"])
+                    self.assertEqual(series["balance_sat"], point["balance_sat"])
+        self.assertEqual(len(scripts), 1)
+
+
+@unittest.skipUnless(ORIGIN, "requires a designated live Explorer")
 @unittest.skipUnless(os.getenv("EXPLORER_LIVE_BITCOIN_STATS") == "1", "requires Bitcoin statistics")
 class LiveBitcoinStats(unittest.TestCase):
     def test_statistics(self):

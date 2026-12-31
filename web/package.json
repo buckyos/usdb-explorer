@@ -1,7 +1,7 @@
 {
   "name": "usdb-explorer-client",
   "private": true,
-  "version": "0.9.7",
+  "version": "0.9.8",
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
@@ -9,6 +9,8 @@
     "build:app": "npm run check && vite build --mode buckyos --outDir dist-buckyos"
   },
   "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "@scure/base": "2.0.0",
     "lucide-react": "0.511.0",
     "react": "19.2.5",
     "react-dom": "19.2.5"

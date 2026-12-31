@@ -4,7 +4,7 @@ import {Check, ChevronDown, ClipboardCheck, Globe, Link2, Server} from "lucide-r
 import {activeNetwork, app, identity, networks, type Directory} from "./networks"
 import {readDirectory, snapshotPath, type Overview, type Page} from "./read"
 import {Info, format, prefix} from "./shared"
-import {SourceManager} from "./source-manager"
+import {AddressFeatures, SourceManager} from "./source-manager"
 import {version} from "../package.json"
 
 type PickerProps = {
@@ -96,6 +96,7 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
         {app && directory.sources.some(item => item.origin.startsWith("http://")) &&
           <small className="warn">HTTP 来源未加密，仅适合可信内网。回环地址指向应用自身。</small>}
         {view && <p>当前链头 #{format(view.head)}　·　{view.indexed ? "已索引 #" + format(view.indexed) : "索引不可用"}</p>}
+        {view && <AddressFeatures caps={view.addresses}/>}
         {view?.bitcoinAvailable && <small>当前来源已启用 Bitcoin 浏览接口 v1{view.bitcoinStats && " · 网络统计"}</small>}
       </> : <small role="status">{failed ? "无法加载来源目录，请核对配置或重新登录。" : "正在读取来源目录…"}{failed && <button onClick={reload}>重试</button>}</small>}
       <details><summary>核对网络标识</summary>
@@ -113,6 +114,11 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
 
 // Construct every public identifier from validated output. Never copy the current URL.
 function objectPath(route: string, page: Page) {
+  if (page.btcAddress) {
+    const {address, pinned, passes} = page.btcAddress
+    if (!passes.value && (pinned || !page.btcAddress.point.value)) return
+    return "bitcoin/address/" + address + (pinned && passes.value ? "/" + snapshotPath(passes.value) : "")
+  }
   if (page.core) return corePath(page.core)
   if (page.bitcoin) return "btc/" + page.bitcoin.id
   if (page.events) return "history/" + page.events.id + "/" + snapshotPath(page.events)

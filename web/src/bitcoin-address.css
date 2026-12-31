@@ -1,0 +1,38 @@
+.btc-address, .btc-address-panels { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) }
+.btc-address-panels { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); align-items: start }
+.btc-address .panel { padding-bottom: 20px }
+.btc-address .section { flex-wrap: wrap; padding-block: 12px }
+.btc-address .switch { margin: 0 }
+.btc-address .btc-stats-head h1 { font-size: 18px; letter-spacing: 0; overflow-wrap: anywhere }
+.btc-address .btc-stats-head strong { display: block; font-size: 23px }
+.btc-address .btc-stats-head > div { min-width: 0 }
+.btc-address .btc-stats-head > div:last-child { flex: 0 0 auto }
+.btc-address details { margin-top: 14px }
+.btc-party { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 4px 10px; align-items: center }
+.btc-party a { font-size: 13px }
+.btc-owner-height, .balance-axis, .balance-range { display: flex; gap: 7px; flex-wrap: wrap; align-items: center }
+.btc-owner-height { margin-bottom: 12px }
+.btc-owner-height a + a { margin-left: auto }
+.btc-totals { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 4px 0 16px }
+.btc-totals div { flex: auto; overflow-wrap: anywhere }
+.btc-totals b { font-size: 16px; display: block }
+.balance-plot { position: relative; display: flex; height: 132px; background: repeating-linear-gradient(#fff,#fff 32px,#e6ebf4 32px,#e6ebf4 33px) }
+.balance-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--accent); stroke-width: 2.5 }
+.balance-plot line { stroke-width: 1; stroke-dasharray: 3 4 }
+.balance-plot button { flex: 1; position: relative; padding: 0; min-width: 0; background: transparent; border: 0 }
+.balance-plot button[aria-pressed="true"]::after {
+  content: ""; position: absolute; top: var(--level); left: 50%; transform: translate(-50%,-50%);
+  width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px #4055cf24
+}
+.balance-range { justify-content: space-between; margin-bottom: 6px }
+.balance-axis { justify-content: space-between; margin: 5px 0 12px }
+.balance-detail { font-size: 13px; padding: 10px 12px; background: var(--paper); border-radius: 10px; margin-bottom: 10px; color: var(--ink) }
+@media(max-width:850px) {
+  .btc-address-panels { grid-template-columns: minmax(0,1fr) }
+  .btc-address .btc-stats-head h1 { font-size: 15px }
+}
+@media(max-width:538px) {
+  .btc-address .btc-stats-head strong { font-size: 19px }
+  .btc-totals { gap: 7px 12px }
+  .btc-totals b { font-size: 14px }
+}

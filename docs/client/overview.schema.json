@@ -6,6 +6,19 @@
   "required": ["schema_version", "updated_at", "network", "chain", "explorer", "indexer"],
   "properties": {
     "schema_version": {"const": "usdb-explorer-public:v1"},
+    "bitcoin_address_capabilities": {
+      "type": "object",
+      "required": ["version"],
+      "properties": {
+        "version": {"type": "integer", "minimum": 1},
+        "miner_passes": {"type": "boolean"},
+        "balance": {"type": "boolean"},
+        "balance_history": {"type": "boolean"},
+        "transactions": {"type": "boolean"},
+        "utxos": {"type": "boolean"},
+        "mempool": {"type": "boolean"}
+      }
+    },
     "bitcoin_version": {"type": "integer", "minimum": 1},
     "bitcoin_stats_version": {"type": "integer", "minimum": 1},
     "updated_at": {"type": "string", "format": "date-time", "pattern": "Z$"},

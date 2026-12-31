@@ -8,6 +8,8 @@ import {submitSearch} from "./navigation"
 import {anchorLink, blockLink, btcBlockLink, btcLink, btcTxLink, CopyValue, date, format, HistoryPager,
   Info, Panel, prefix, short} from "./shared"
 import {BitcoinStats, paidRate, Pending, StatsLink} from "./bitcoin-stats"
+import {mainnetAddress} from "./bitcoin-address-read"
+import {BitcoinParty} from "./bitcoin-address"
 import "./bitcoin.css"
 
 type Summary = Extract<CorePage, {kind: "overview"}>
@@ -26,9 +28,10 @@ function SearchBar({indexed}: {indexed: boolean}) {
   const [error, setError] = useState(false)
   const mode = modes.includes(selection) ? selection : modes[0]
   const usdb = mode === "USDB 查锚点", reverse = mode === "BTC 查引用"
-  const placeholder = usdb ? "USDB 高度、区块哈希或铭文 ID" : reverse ? "BTC 高度或区块哈希" : "BTC 高度、区块哈希或交易 ID"
+  const placeholder = usdb ? "USDB 高度、区块哈希或铭文 ID" : reverse ? "BTC 高度或区块哈希" : "BTC 地址、高度、区块哈希或交易 ID"
   const id = value.trim().toLowerCase()
-  const target = passId(id) ? prefix + "pass/" + id : usdb ? (height(id) || hash.test(id)) && anchorLink(id) :
+  const address = mode === "Bitcoin" && mainnetAddress(value)
+  const target = address ? prefix + "bitcoin/address/" + address.address : passId(id) ? prefix + "pass/" + id : usdb ? (height(id) || hash.test(id)) && anchorLink(id) :
     bitcoinRef(id) && (reverse ? btcLink(id) : id.length === 64 ? prefix + "bitcoin/search/" + id : btcBlockLink(id))
   return <div className="btc-search">
     <div className="switch" aria-label="查询方向">
@@ -40,7 +43,7 @@ function SearchBar({indexed}: {indexed: boolean}) {
       if (target) submitSearch(target)
       else setError(true)
     }}>
-      <Search/><input aria-label="搜索链上数据" autoComplete="off" maxLength={80} value={value}
+      <Search/><input aria-label="搜索链上数据" autoComplete="off" maxLength={90} value={value}
         onChange={event => {setValue(event.target.value); setError(false)}} placeholder={placeholder} required/>
       <button className="primary">搜索</button>
     </form>
@@ -170,7 +173,7 @@ function Transaction({tx}: {tx: Extract<Detail, {kind: "tx"}>}) {
         {item.id ? <>
           <a href={btcTxLink(item.id)} title={item.id}>前序交易 {short(item.id)} · 输出 #{item.vout}</a>
           {item.prevout ? <>
-            {item.prevout.address && <CopyValue value={item.prevout.address}/>}
+            {item.prevout.address && <BitcoinParty value={item.prevout.address}/>}
             <small>{item.prevout.type}</small><b>{amount(item.prevout.value)}</b>
           </> : <small>前序输出金额未知</small>}
         </> : <b>Coinbase · 出块奖励</b>}
@@ -180,7 +183,7 @@ function Transaction({tx}: {tx: Extract<Detail, {kind: "tx"}>}) {
       {!tx.outputs.length && <p className="empty">输出已在前页列完</p>}
       {tx.outputs.map(item => <div className="btc-leg" key={item.index}>
         <small>输出 #{item.index} · {item.type}</small>
-        {item.address ? <CopyValue value={item.address}/> : <span>无可用地址</span>}
+        {item.address ? <BitcoinParty value={item.address}/> : <span>无可用地址</span>}
         <b>{amount(item.value)}</b>
       </div>)}
     </Panel>

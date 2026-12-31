@@ -20,7 +20,7 @@ PUBLIC = re.compile(
     r"|transactions/0x[a-f0-9]{64}/internal-transactions"
     r"|(?:blocks|transactions|addresses)(?:/(?:0x[a-fA-F0-9]{40,64}|[0-9]{1,20})(?:/transactions)?)?)"
     r"|usdb/v1/(?:overview|trends|passes|blocks/0x[a-f0-9]{64}/economics|passes/[a-f0-9]{64}i[0-9]{1,10}(?:/history)?"
-    r"|bitcoin/(?:status|stats|blocks|(?:blocks|block)/(?:[a-f0-9]{64}|[0-9]{1,10})|transactions/[a-f0-9]{64})))"
+    r"|bitcoin/(?:addresses/[a-zA-Z0-9]{14,90}/(?:passes|balance|history)|status|stats|blocks|(?:blocks|block)/(?:[a-f0-9]{64}|[0-9]{1,10})|transactions/[a-f0-9]{64})))"
 )
 
 

@@ -181,6 +181,8 @@ def request_path(target):
         pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8)
         params = dict(pairs)
         require(len(params) == len(pairs) and urlencode(pairs) == query)
+        if operation in ADDRESS_OPS:
+            return address_path(operation, params)
         if operation in CORE_OPS:
             return core_path(operation, params)
         if operation == "bitcoin":
@@ -338,6 +340,7 @@ def fetch(host, port, path, scheme="https", timeout=13):
                             "TRENDS_DISABLED", "TRENDS_UNAVAILABLE", "TRENDS_EMPTY",
                             "BITCOIN_UNAVAILABLE", "BITCOIN_NOT_READY", "BITCOIN_NETWORK_MISMATCH",
                             "BITCOIN_DISABLED", "BITCOIN_TXINDEX_REQUIRED", "BITCOIN_TX_NOT_FOUND",
+                            "INDEXER_INCOMPATIBLE", "BALANCE_UNSUPPORTED", "ADDRESS_DISABLED", "BALANCE_NOT_READY", "BALANCE_PRUNED",
                             "BITCOIN_PRUNED", "BITCOIN_UNCONFIRMED", "BLOCK_NOT_FOUND",
                             "INVALID_QUERY", "INVALID_UPSTREAM_RESPONSE"):
                     raise Fault(code, response.status)
@@ -408,6 +411,11 @@ def overview(payload, network):
             require(btc["query_ready"] and btc["consensus_ready"] and btc["btc_height"] is not None)
     result = dict(schema_version=SCHEMA, network=network, chain=head, explorer=indexed,
                   indexer=btc, updated_at=timestamp(payload.get("updated_at")))
+    capabilities = payload.get("bitcoin_address_capabilities")
+    if type(capabilities) is dict and type(capabilities.get("version")) is int and capabilities["version"] == 1:
+        result["bitcoin_address_capabilities"] = dict(version=1, **{
+            name: capabilities.get(name) is True for name in
+            ("miner_passes", "balance", "balance_history", "transactions", "utxos", "mempool")})
     if type(payload.get("bitcoin_version")) is int and payload["bitcoin_version"] == 1:
         result["bitcoin_version"] = 1
         if type(payload.get("bitcoin_stats_version")) is int and payload["bitcoin_stats_version"] == 1:
@@ -677,6 +685,8 @@ def pass_profile(profile, candidate=False):
                   owner_btc_addr=btc_address(profile.get("owner_btc_addr")),
                   usdb_main=None if reward is None else identifier(reward, ADDRESS),
                   effective_energy=decimal(profile.get("effective_energy"), 128))
+    if "owner_script_hash" in profile:
+        result["owner_script_hash"] = identifier(profile["owner_script_hash"], DIGEST)
     if candidate or any(k in profile for k in ("raw_energy", "collab_contribution", "level",
                                                 "difficulty_factor_bps", "collab_breakdown_count")):
         count = profile.get("collab_breakdown_count")
@@ -747,6 +757,7 @@ class Source:
         self.generation = 0
         self.bitcoin = False
         self.bitcoin_stats = False
+        self.addresses = {}
 
     def fetch(self, path):
         timeout = 13
@@ -771,6 +782,7 @@ class Source:
                     require(int(data["explorer"]["height"]) <= int(data["chain"]["height"]),
                             "RECHECK_HEAD", 503)
                 self.bitcoin = data.get("bitcoin_version") == 1
+                self.addresses = data.get("bitcoin_address_capabilities", {})
                 self.bitcoin_stats = data.get("bitcoin_stats_version") == 1
                 self.index = data["explorer"]
                 self.head = data["chain"]
@@ -779,7 +791,9 @@ class Source:
                     return data
             index, head = self.index, self.head
             generation = self.generation
-            if operation in CORE_OPS:
+            if operation in ADDRESS_OPS:
+                require(self.addresses.get(ADDRESS_OPS[operation][1]), "ADDRESS_DISABLED", 503)
+            elif operation in CORE_OPS:
                 require(self.bitcoin, "BITCOIN_DISABLED", 503)
                 if operation == "btc-stats":
                     require(self.bitcoin_stats, "BITCOIN_STATS_DISABLED", 503)
@@ -788,7 +802,9 @@ class Source:
         finally:
             self.lock.release()
         data = self.fetch(path)
-        if operation in CORE_OPS:
+        if operation in ADDRESS_OPS:
+            result = address_page(operation, value, path, data, self.network)
+        elif operation in CORE_OPS:
             result = core_page(operation, value, path, data, self.network)
         elif operation == "trends":
             result = trend_page(data, head, index, self.network)
@@ -830,6 +846,7 @@ class Source:
         # A newer identity failure or fork must invalidate concurrent reads.
         require(self.generation == generation or (self.expiry > time.monotonic() and self.index == index
                                                   and (operation != "trends" or self.head == head)
+                                                  and (operation not in ADDRESS_OPS or self.addresses.get(ADDRESS_OPS[operation][1]))
                                                   and (operation not in CORE_OPS or self.bitcoin)
                                                   and (operation != "btc-stats" or self.bitcoin_stats)),
                 "RECHECK_HEAD", 503)
@@ -1220,4 +1237,92 @@ def core_page(op, ref, path, data, network):
     require(data.get("next_cursor") == following)
     if following:
         result["next_cursor"] = following
+    return result
+
+
+ADDRESS_OPS = {"btc-owner": ("passes", "miner_passes"), "btc-balance": ("balance", "balance"),
+               "btc-history": ("history", "balance_history")}
+ADDRESS_TEXT = re.compile(r"(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[ac-hj-np-z02-9]{11,87})")
+
+
+def address_path(op, params):
+    # The client and Gateway check the full mainnet checksum. Limit the private
+    # read adapter to canonical address text and explicitly supported selectors.
+    address = identifier(params.pop("address", ""), ADDRESS_TEXT)
+    path = "/api/usdb/v1/bitcoin/addresses/" + address + "/" + ADDRESS_OPS[op][0]
+    if op == "btc-history":
+        require(set(params) == {"height", "commit", "window"} and params["window"] in ("144", "1008"))
+        identifier(params["commit"], DIGEST)
+        decimal(params["height"], 32)
+    elif op == "btc-owner" and params:
+        require(set(params) in ({"height", "state"}, {"height", "state", "cursor"}))
+        decimal(params["height"], 32)
+        identifier(params["state"], DIGEST)
+        if "cursor" in params:
+            require(re.fullmatch(r"[1-9][0-9]{0,4}", params["cursor"]))
+    else:
+        require(not params)
+    return op, address, path + ("?" + urlencode(params) if params else "")
+
+
+def address_page(op, address, path, data, network):
+    require(data.get("schema_version") == SCHEMA and data.get("network") == network["btc_network"] == "btc-mainnet",
+            "BITCOIN_NETWORK_MISMATCH", 409)
+    require(data.get("address") == address)
+    h = uint32(data.get("btc_height"))
+    params = dict(parse_qsl(urlsplit(path).query))
+    require(params.get("height", str(h)) == str(h), "STATE_CHANGED", 409)
+    result = dict(schema_version=SCHEMA, network="btc-mainnet", address=address, btc_height=h,
+                  script_hash=identifier(data.get("script_hash"), DIGEST),
+                  bitcoin_hash=identifier(data.get("bitcoin_hash"), DIGEST))
+    if op == "btc-owner":
+        state = identifier(data.get("system_state_id"), DIGEST)
+        require(params.get("state", state) == state, "STATE_CHANGED", 409)
+        origin, total, page = network["btc_index_origin_height"], uint32(data.get("total")), int(params.get("cursor", 0))
+        require(h >= origin and total <= 1000000 and (not page or page * 10 < total))
+        require(type(data.get("ever_valid_owner")) is bool and type(data.get("items")) is list
+                and len(data["items"]) == min(10, total - page * 10))
+        result.update(system_state_id=state, snapshot_id=identifier(data.get("snapshot_id"), DIGEST),
+                      ever_valid_owner=data["ever_valid_owner"], total=total, items=[])
+        previous, seen = h, set()
+        for row in data["items"]:
+            require(type(row) is dict and valid_pass(row.get("inscription_id")) and row["inscription_id"] not in seen)
+            seen.add(row["inscription_id"])
+            mint, event = uint32(row.get("mint_block_height")), uint32(row.get("latest_event_height"))
+            require(origin <= mint <= event <= previous and row.get("pass_kind") in ("standard", "collab")
+                    and row.get("state") in ("active", "dormant", "consumed", "burned", "invalid"))
+            previous = event
+            result["items"].append(dict(inscription_id=row["inscription_id"], pass_kind=row["pass_kind"],
+                                        state=row["state"], mint_block_height=mint, latest_event_height=event))
+        expected = str(page + 1) if (page + 1) * 10 < total else None
+        require(data.get("next_cursor") == expected)
+        if expected:
+            result["next_cursor"] = expected
+        return result
+    result.update(commit=identifier(data.get("commit"), DIGEST), balance_floor=uint32(data.get("balance_floor")),
+                  history_floor=uint32(data.get("history_floor")), balance_sat=sats(data.get("balance_sat")))
+    require(h >= result["balance_floor"])
+    if op == "btc-balance":
+        return result
+    require(result["commit"] == params["commit"], "STATE_CHANGED", 409)
+    window = uint32(data.get("window"))
+    require(str(window) == params["window"] and h >= result["history_floor"])
+    left = max(h + 1 - window, result["history_floor"])
+    rows, size = data.get("buckets"), window // 24
+    require(type(rows) is list and len(rows) == (h + size - left) // size)
+    result.update(window=window, buckets=[])
+    previous = None
+    for row in rows:
+        right = min(left + size, h + 1)
+        require(type(row) is dict and uint32(row.get("start")) == left and uint32(row.get("end")) == right)
+        count, balance = uint32(row.get("changes")), sats(row.get("balance_sat"))
+        incoming, outgoing = row.get("in_sat"), row.get("out_sat")
+        require(count <= right - left and all(type(n) is str and int(decimal(n)) <= MAX_SATS * count
+                                             for n in (incoming, outgoing)))
+        initial = int(balance) - int(incoming) + int(outgoing)
+        require(0 <= initial <= MAX_SATS and (previous is None or previous == initial))
+        result["buckets"].append(dict(start=left, end=right, changes=count, balance_sat=balance,
+                                      in_sat=incoming, out_sat=outgoing))
+        previous, left = int(balance), right
+    require(str(previous) == result["balance_sat"], "STATE_CHANGED", 409)
     return result
