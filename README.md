@@ -10,7 +10,7 @@ USDB 区块浏览器与公共 RPC 接入服务。包含 Blockscout 集成、USDB
 ## 新版客户端与 BuckyOS App
 
 [M2 开发与验证](docs/client/m2.md)介绍共用的 React 客户端、BuckyOS 只读 Worker 和私有 PIKG 构建。
-新版网站和 App 共用[双链浏览设计](docs/client/dual-chain.md)，可查询测试网区块、交易、地址与矿工证，按 USDB 区块核对 Bitcoin 锚点和本块费用。启用[双链关联索引](docs/client/anchor-index.md)后可反查 BTC 区块的 USDB 引用，查看近期锚点和矿工证历史事件。启用 [Bitcoin 浏览](docs/client/bitcoin.md)后，可查询主网区块和已确认交易，按所在区块跳转到 USDB 引用，也可查看[费率、内存池与挖矿统计](docs/client/bitcoin.md#网络统计)。[Bitcoin 地址页](docs/client/bitcoin-addresses.md)可独立接入持有人矿工证、稳定余额和区块资金流。两种入口都需要可用的远端 Explorer 查询服务。进度与待验收项见[开发计划](docs/client/delivery.md)。
+新版网站和 App 共用[双链浏览设计](docs/client/dual-chain.md)，可查询测试网区块、交易、地址与矿工证，按 USDB 区块核对 Bitcoin 锚点和本块费用。启用[双链关联索引](docs/client/anchor-index.md)后可反查 BTC 区块的 USDB 引用，查看近期锚点和矿工证历史事件。启用 [Bitcoin 浏览](docs/client/bitcoin.md)后，可查询主网区块和已确认交易，按所在区块跳转到 USDB 引用，也可查看[费率、内存池与挖矿统计](docs/client/bitcoin.md#网络统计)。[Bitcoin 地址页](docs/client/bitcoin-addresses.md)可独立接入持有人矿工证、稳定余额和区块资金流。选配 Esplora 后可按需查询地址交易、未花费输出和待确认活动。两种入口都需要可用的远端 Explorer 查询服务。进度与待验收项见[开发计划](docs/client/delivery.md)。
 [M4 入口与验收](docs/client/m4.md)说明如何在保留 Blockscout 首页的同时启用 `/explorer/`，以及独立 App 的试用、签名检查和回退。完整产品规划与离线原型见[设计与评审](docs/client/README.md)。
 
 ## 使用

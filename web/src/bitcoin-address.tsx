@@ -3,6 +3,7 @@ import {ArrowRight, BadgeCheck, ChartNoAxesCombined, Wallet} from "lucide-react"
 import {ReadError, snapshotPath, type Overview} from "./read"
 import {mainnetAddress, type AddressPage, type AddressBuckets} from "./bitcoin-address-read"
 import {statuses, btcBlockLink, CopyValue, format, HistoryPager, Info, Panel, prefix, References, short} from "./shared"
+import {BitcoinActivity} from "./bitcoin-activity"
 import "./bitcoin-address.css"
 
 const addressPath = (address: string) => prefix + "bitcoin/address/" + address
@@ -93,6 +94,8 @@ export function BitcoinAddress({page, view, route, message}: {page: AddressPage,
           <p>{point.error ? message(point.error) : "当前来源未提供稳定余额。"}</p>}
       </div>
     </section>
+    {!!page.enabled.length && <BitcoinActivity key={[page.source,address,...page.enabled].join(":")} page={page}
+      core={view.bitcoinAvailable} message={message}/>}
     <div className="btc-address-panels">
       <BalanceHistory key={address} page={page} message={message}/>
       <Panel label={<><BadgeCheck/>关联矿工证</>} extra={owner && `持有 ${num(owner.total)} 张`}>
@@ -113,7 +116,8 @@ export function BitcoinAddress({page, view, route, message}: {page: AddressPage,
       </Panel>
     </div>
     <Panel label="地址数据范围">
-      <p>完整交易列表、未花费输出（UTXO）和待确认活动需要额外的地址索引。稳定余额不含待确认交易。</p>
+      <p>{page.enabled.length ? "地址活动来自独立索引，可能与稳定余额或矿工证快照处于不同高度。" :
+        "完整交易列表、未花费输出（UTXO）和待确认活动需要额外的地址索引。"}稳定余额不含待确认交易。</p>
       <details><summary>脚本与余额快照</summary>
         <Info rows={[["脚本哈希", <CopyValue value={page.script}/>]]}/>
         {balance && <Info rows={[["稳定区块哈希", <CopyValue value={balance.btcHash}/>],["BH 提交", <CopyValue value={balance.commit}/>],

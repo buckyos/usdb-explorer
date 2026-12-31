@@ -257,11 +257,15 @@ func TestAddressFailures(t *testing.T) {
 
 func TestAddressWorkerContract(t *testing.T) {
 	g := addressFixture(t, "")
+	attachEsplora(t, g, esploraAll, "")
 	data := map[string]json.RawMessage{}
-	for _, path := range []string{"balance", historyQuery, "passes", "passes?height=967957&state=" + sampleState + "&cursor=1"} {
+	for _, path := range []string{"transactions", "transactions?cursor=" + esploraTip + "." + fmt.Sprintf("%064x", 25), "utxos", "mempool", "balance", historyQuery, "passes", "passes?height=967957&state=" + sampleState + "&cursor=1"} {
 		w := getPublic(g, addressAPI+path)
 		if w.Code != 200 || strings.Contains(w.Body.String(), "private-upstream") || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatal(w.Code, w.Body)
+		}
+		if path == "transactions" && (!strings.Contains(w.Body.String(), `"received_sat":"200"`) || !strings.Contains(w.Body.String(), `"spent_sat":"1000"`)) {
+			t.Fatal(w.Body)
 		}
 		data["/api/usdb/v1/"+addressAPI+path] = w.Body.Bytes()
 	}

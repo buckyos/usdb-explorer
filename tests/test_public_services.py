@@ -134,6 +134,41 @@ class PublicServicesTests(unittest.TestCase):
             if name != "gateway":
                 self.assertNotIn("BALANCE_HISTORY_UPSTREAM", json.dumps(service))
 
+    def test_optional_esplora_configuration(self):
+        self.assertNotIn("ESPLORA_UPSTREAM", self.prepare()["services"]["gateway"]["environment"])
+        self.state = self.root / "esplora"
+        base = "https://private.example.test/api/"
+        for invalid in (None, {}, {"url": "http://remote.test"}, {"url": base+"tx"}, {"url": base+"?secret"},
+                        {"url": "https://user@host"}, {"url": base, "utxos": 1}, {"url": base, "arbitrary": True},
+                        {"url": base, "transactions": False, "utxos": False, "mempool": False}):
+            self.config["bitcoin_addresses"] = {"esplora": invalid}
+            self.save()
+            with self.assertRaises(ValueError):
+                CONFIG.load_config(self.input, KIT)
+        self.config["bitcoin_addresses"] = {"esplora": {"url": base}}
+        doc = self.prepare()
+        env = doc["services"]["gateway"]["environment"]
+        self.assertEqual(env["ESPLORA_UPSTREAM"], base)
+        self.assertEqual(env["ESPLORA_FEATURES"], "transactions,utxos,mempool")
+        for key in ("BITCOIN_BROWSE", "BALANCE_HISTORY_UPSTREAM", "BITCOIN_MINER_PASSES", "INDEXER_UPSTREAM"):
+            self.assertFalse(env.get(key))
+        self.config["rpc"] = {"mode": "local-node"}
+        self.state = self.root / "esplora-local"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            CONFIG.load_config(self.input, KIT)
+        self.config["bitcoin_addresses"]["esplora"] = {"url": "http://127.0.0.1:3001/api", "mempool": False}
+        doc = self.prepare()
+        env = doc["services"]["gateway"]["environment"]
+        self.assertEqual(env["ESPLORA_UPSTREAM"], "http://rpc-relay:8080/esplora")
+        self.assertEqual(env["ESPLORA_FEATURES"], "transactions,utxos")
+        self.assertNotIn("anchor-data", doc["volumes"])
+        for name, service in doc["services"].items():
+            if name != "gateway":
+                self.assertNotIn("ESPLORA_UPSTREAM", json.dumps(service))
+        self.assertNotIn("esplora", (self.state / "nginx.conf").read_text())
+        self.assertIn("http://127.0.0.1:3001/api/", (self.state / "rpc-host.conf").read_text())
+
     def test_private_anchor_volume_and_bitcoin_relay(self):
         secret = self.root / "bitcoin.auth"
         secret.write_text("reader:dummy-secret")

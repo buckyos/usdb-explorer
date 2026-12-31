@@ -20,7 +20,7 @@ from common.explorer_client import (
     ACCOUNTS, RANKED, RANK_CURSOR, ADDRESS_CALLS, CALLS, TX_CALLS, TRACE, CALL, CALL_CURSOR,
     ADDRESS_CURSOR, BTC_HASH, ECONOMICS, HISTORY, PASS, PROFILE, REPORT, STATE, TRANSFER, TX_CURSOR,
     CANDIDATES, PASSES, PINNED, LAST, LAST_PAGE, ANCHORS, BTC_API, BTC_PAGE, EVENTS, EVENT_PAGE,
-    TRENDS, trend_sample, bitcoin_records, address_records, ADDRESS_API, BTC_ADDRESS, cookie, local_tls, running, source,
+    TRENDS, trend_sample, bitcoin_records, address_records, activity_records, ADDRESS_API, BTC_ADDRESS, cookie, local_tls, running, source,
 )
 import favorites
 import main as worker
@@ -101,6 +101,32 @@ class PolicyTest(unittest.TestCase):
                       "https://explorer.example.test:28080", "https://[::1]:8545"):
             with self.subTest(origin=value), self.assertRaisesRegex(source.Fault, "SOURCE_PORT"):
                 source_manager.endpoint(value, ZONE)
+
+    def test_bitcoin_activity_contract(self):
+        samples = activity_records()
+        client = source.Source(POLICY)
+        samples[OVERVIEW]["explorer"] = {"status": "unavailable"}
+        client.fetch = samples.__getitem__
+        for op, kind in source.ACTIVITY_OPS.items():
+            target = PREFIX + op + "?address=" + BTC_ADDRESS
+            data = samples[ADDRESS_API+kind]
+            self.assertEqual(client.read(target), data)
+            for suffix in ("&limit=100", "&cursor=1", "&url=https://private.invalid"):
+                with self.assertRaisesRegex(source.Fault, "INVALID_QUERY"):
+                    source.request_path(target+suffix)
+            args = source.request_path(target)
+            row = data["items"][0]
+            for patch in (dict(items=[row, row]), dict(items=None), dict(genesis="1"*64), dict(kind="balance"),
+                          dict(items=[dict(row, confirmed="false")]), dict(items=[dict(row, block_hash="0"*64,
+                               block_height=data["btc_height"])]), dict(next_cursor="bogus"),
+                          dict(items=[dict(row, received_sat="-1", value_sat="-1")])):
+                with self.assertRaises(source.Fault):
+                    source.address_page(*args, dict(data, **patch), NETWORK)
+            if kind == "transactions":
+                path = target + "&cursor=" + data["next_cursor"]
+                self.assertEqual(client.read(path)["items"], [])
+                with self.assertRaisesRegex(source.Fault, "STATE_CHANGED"):
+                    source.address_page(*source.request_path(path), dict(data, bitcoin_hash="5"*64), NETWORK)
 
     def test_bitcoin_address_contract(self):
         samples = address_records()
@@ -1131,6 +1157,10 @@ main.main()
     def test_bitcoin_address_browser(self):
         self.browsers("addresses")
 
+    @unittest.skipUnless(os.environ.get("EXPLORER_CHROMIUM"), "opt in to browser checks")
+    def test_bitcoin_activity_browser(self):
+        self.browsers("activity")
+
     def browsers(self, scenario="browsing"):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as driver:
@@ -1211,9 +1241,12 @@ main.main()
         self.assertEqual(sum(p.startswith(("/client/", "/api/")) for p in requests), 4 if mode == "app" else 3)
         if mode == "app":
             self.assertEqual([p for p in requests if p.startswith("/client/")][0], "/client/v1/session")
-        if scenario in ("bitcoin", "stats", "addresses"):
-            with patch.dict(self.upstream.data, address_records() if scenario == "addresses" else bitcoin_records()):
-                if scenario == "addresses":
+        if scenario in ("bitcoin", "stats", "addresses", "activity"):
+            fixture = {"addresses": address_records, "activity": activity_records}.get(scenario, bitcoin_records)
+            with patch.dict(self.upstream.data, fixture()):
+                if scenario == "activity":
+                    self.review_activity(page, mode, requests)
+                elif scenario == "addresses":
                     self.review_addresses(page, mode, requests)
                 elif scenario == "stats":
                     self.review_stats(page, mode, requests)
@@ -2249,6 +2282,64 @@ main.main()
         page.get_by_text("刷新", exact=True).click()
         page.get_by_text("区块已不在规范链上", exact=False).wait_for()
         data[ECONOMICS] = report
+
+    def review_activity(self, page, mode, requests):
+        self.app.tokens = 24
+        base = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/bitcoin/address/" + BTC_ADDRESS
+        page.goto(base)
+        panel = page.locator(".btc-activity")
+        panel.get_by_text("选择一项查询", exact=False).wait_for()
+        self.assertFalse(any("btc-address-txs" in path or ADDRESS_API+"transactions" in path for path in requests))
+
+        def click(label):
+            panel.get_by_role("button", name=label, exact=True).click()
+
+        click("已确认交易")
+        rows = panel.locator(".btc-activity-row")
+        rows.first.wait_for()
+        self.assertEqual(rows.count(), 25)
+        self.assertIn("+408,000 sat", rows.first.inner_text())
+        self.assertIn("/bitcoin/tx/", rows.first.locator("a").first.get_attribute("href"))
+        click("下一页")
+        panel.get_by_text("没有更早的交易。").wait_for()
+        self.assertEqual(page.url, base)
+        click("上一页")
+        rows.first.wait_for()
+        click("未花费输出")
+        panel.get_by_text("UTXO · 2", exact=False).wait_for()
+        self.assertIn("待确认", rows.last.inner_text())
+        self.assertFalse(rows.last.locator("a").count())
+        for width in (320, 538, 1280):
+            page.set_viewport_size({"width": width, "height": 900})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            if folder := os.environ.get("EXPLORER_SCREENSHOTS"):
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(Path(folder) / f"{mode}-activity-{width}.png"))
+        click("待确认交易")
+        panel.get_by_text("已达到 50", exact=False).wait_for()
+        self.assertIn("−12,000 sat", rows.first.inner_text())
+        click("下一页")
+        panel.get_by_text("第 2 页").wait_for()
+        self.app.tokens = 24
+        with patch.dict(self.upstream.data, {ADDRESS_API+"mempool": dict(kind="wrong")}):
+            click("重新查询")
+            panel.get_by_role("alert").wait_for()
+            self.assertFalse(rows.count())
+            self.assertIn("1.23456789 BTC", page.locator("main").inner_text())
+        click("重新查询")
+        rows.first.wait_for()
+
+        # A single Esplora endpoint must work independently of Core, BH and the owner index.
+        self.app.tokens = 24
+        head = dict(HEAD, bitcoin_address_capabilities=dict(version=1, utxos=True))
+        with patch.dict(self.upstream.data, {OVERVIEW: head}):
+            page.reload()
+            panel.get_by_text("此来源未提供已确认交易、待确认交易。").wait_for()
+            self.assertEqual(panel.locator(".switch button").count(), 1)
+            click("未花费输出")
+            rows.first.wait_for()
+            self.assertEqual(rows.count(), 2)
+            self.assertFalse(panel.locator("a").count())
 
     def review_addresses(self, page, mode, requests):
         base = page.url.split("#")[0] + "#/" + NETWORK["bundle_id"] + "/bitcoin"

@@ -14,9 +14,9 @@ import tempfile
 import time
 import unittest
 
-from common.explorer_client import HASH, ROOT, TX, BTC_ADDRESS, ADDRESS_API, address_records, records, running
+from common.explorer_client import HASH, ROOT, TX, BTC_ADDRESS, ADDRESS_API, activity_records, records, running
 from common.live_explorer import PREFIX, PUBLIC, Live
-from public_config import nginx_config
+from public_config import local_rpc_config, nginx_config
 
 NGINX = os.environ.get("EXPLORER_NGINX")
 CHROME = os.environ.get("EXPLORER_CHROMIUM")
@@ -116,6 +116,62 @@ def ingress(*, external=False, enabled=True, live=False):
 
 @unittest.skipUnless(NGINX, "set EXPLORER_NGINX to test the generated website mount")
 class Entry(unittest.TestCase):
+    def test_private_esplora_relay(self):
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        upstream.seen = []
+        base = f"127.0.0.1:{upstream.server_port}"
+        config = dict(rpc={"read_url": "http://127.0.0.1:8545"},
+                      bitcoin_addresses={"esplora": {"url": "http://"+base+"/api/", "mempool": False}})
+        listener = f"127.0.0.1:{port()}"
+        with running(upstream), tempfile.TemporaryDirectory() as tmp:
+            processes = []
+            try:
+                for host in (True, False):
+                    routes = local_rpc_config(config, host=host)
+                    scratch = "".join(f"{service}_temp_path {tmp}/{service};\n" for service in
+                                      ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+                    routes = (routes.replace("http {", "http {\n"+scratch, 1).replace("/run/usdb-rpc", tmp)
+                              .replace("listen 8080;", f"listen {listener};").replace("/tmp/nginx.pid", tmp+f"/{host}.pid"))
+                    path = Path(tmp) / f"{host}.conf"
+                    path.write_text("daemon off; master_process off;\n" + routes.replace("/dev/stderr", "stderr"))
+                    proc = subprocess.Popen([NGINX, "-e", "stderr", "-p", tmp, "-c", str(path)], stderr=subprocess.PIPE)
+                    processes.append(proc)
+                    for _ in range(100):
+                        if proc.poll() is not None:
+                            raise RuntimeError(proc.stderr.read().decode())
+                        if host and (Path(tmp) / "upstream.sock").exists():
+                            break
+                        if not host:
+                            try:
+                                with socket.create_connection(("127.0.0.1", int(listener.split(":")[1])), .1):
+                                    break
+                            except OSError:
+                                pass
+                        time.sleep(.02)
+                address = "address/" + BTC_ADDRESS + "/"
+                paths = ["block-height/0", "blocks/tip/height", "blocks/tip/hash", "block-height/999",
+                         address+"utxo", address+"txs/chain", address+"txs/chain/"+"a"*64]
+                for route in paths + ["tx", "blocks/tip/height?key=1", address+"txs/mempool", address+"txs/chain/bad"]:
+                    conn = http.client.HTTPConnection(listener, timeout=5)
+                    try:
+                        conn.request("GET", "/esplora/"+route, headers={"Cookie": "private", "Authorization": "secret"})
+                        result = conn.getresponse()
+                        result.read()
+                        self.assertEqual(result.status, 200 if route in paths else 404, route)
+                        conn.request("POST", "/esplora/"+route)
+                        self.assertEqual(conn.getresponse().status, 405)
+                    finally:
+                        conn.close()
+                self.assertEqual([p for p, _ in upstream.seen], ["/api/"+p for p in paths])
+                for _, headers in upstream.seen:
+                    self.assertEqual(headers["Host"], base)
+                    self.assertNotIn("Cookie", headers)
+                    self.assertNotIn("Authorization", headers)
+            finally:
+                for proc in reversed(processes):
+                    proc.terminate()
+                    proc.communicate(timeout=5)
+
     def test_mount_and_rollback(self):
         for external, enabled in ((False, True), (True, True), (False, False)):
             with self.subTest(external=external, enabled=enabled), ingress(external=external, enabled=enabled) as (base, server, ctx):
@@ -196,7 +252,7 @@ class Entry(unittest.TestCase):
                         page.reload()
                         page.wait_for_function("path => document.querySelector('.portals a')?.href.startsWith(path)", arg=base + classic)
             if not LIVE:
-                server.data.update(address_records())
+                server.data.update(activity_records())
                 page.goto(base + "/explorer/" + PREFIX + "bitcoin")
                 page.locator(".btc-stats-link").click()
                 page.get_by_text("确认费率估算", exact=True).wait_for()
@@ -205,6 +261,10 @@ class Entry(unittest.TestCase):
                 page.goto(base + "/explorer/" + PREFIX + "bitcoin/address/" + BTC_ADDRESS)
                 page.locator(".balance-detail").wait_for()
                 self.assertEqual([path for path, _ in server.seen].count(ADDRESS_API+"balance"), 1)
+                self.assertNotIn(ADDRESS_API+"utxos", [path for path, _ in server.seen])
+                page.get_by_role("button", name="未花费输出").click()
+                page.get_by_text("UTXO · 2", exact=False).wait_for()
+                self.assertEqual([path for path, _ in server.seen].count(ADDRESS_API+"utxos"), 1)
             browser.close()
 
 

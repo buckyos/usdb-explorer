@@ -616,7 +616,8 @@ func (g *gateway) overview(ctx context.Context) (any, error) {
 		"chain":    map[string]any{"height": strconv.FormatUint(height, 10), "hash": head.Hash, "timestamp": strconv.FormatUint(timestamp, 10)},
 		"explorer": indexed, "indexer": indexer}
 	result["bitcoin_address_capabilities"] = map[string]any{"version": 1, "miner_passes": g.ownerSlots != nil,
-		"balance": g.balanceHistory != nil, "balance_history": g.balanceHistory != nil, "transactions": false, "utxos": false, "mempool": false}
+		"balance": g.balanceHistory != nil, "balance_history": g.balanceHistory != nil,
+		"transactions": g.esplora.enabled("transactions"), "utxos": g.esplora.enabled("utxos"), "mempool": g.esplora.enabled("mempool")}
 	if g.bitcoin != nil {
 		// Discovery must not wait on Core or imply a healthy Bitcoin node.
 		result["bitcoin_version"] = 1

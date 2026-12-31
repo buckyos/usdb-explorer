@@ -44,6 +44,14 @@ type rpcRequest struct {
 
 // strictJSON rejects duplicate keys before decoding: policy and upstream must see the same request.
 func strictJSON(data []byte) error {
+	return strictJSONBounded(data, 0, 0)
+}
+
+var errJSONLimit = errors.New("JSON collection limit exceeded")
+
+// Check array lengths before typed decoding can allocate large slices of structs.
+// A zero limit preserves the existing RPC request and response policy.
+func strictJSONBounded(data []byte, rows, nested int) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	var walk func(int) error
@@ -60,6 +68,9 @@ func strictJSON(data []byte) error {
 			case '{':
 				seen := map[string]bool{}
 				for d.More() {
+					if nested > 0 && len(seen) >= nested {
+						return errJSONLimit
+					}
 					key, err := d.Token()
 					if err != nil {
 						return err
@@ -75,7 +86,14 @@ func strictJSON(data []byte) error {
 					}
 				}
 			case '[':
-				for d.More() {
+				limit := nested
+				if depth == 0 {
+					limit = rows
+				}
+				for i := 0; d.More(); i++ {
+					if limit > 0 && i >= limit {
+						return errJSONLimit
+					}
 					if err := walk(depth + 1); err != nil {
 						return err
 					}
@@ -189,6 +207,7 @@ type bucket struct {
 }
 type gateway struct {
 	balanceHistory             *gateway
+	esplora                    *esploraSource
 	ownerSlots, balanceSlots   chan struct{}
 	bitcoin                    *bitcoinBrowser
 	trends                     *trendSampler
@@ -453,7 +472,8 @@ func main() {
 			log.Fatal("Invalid private USDB indexer configuration")
 		}
 	}
-	if enabled, bh := os.Getenv("BITCOIN_MINER_PASSES"), os.Getenv("BALANCE_HISTORY_UPSTREAM"); enabled != "" || bh != "" {
+	base, features := os.Getenv("ESPLORA_UPSTREAM"), os.Getenv("ESPLORA_FEATURES")
+	if enabled, bh := os.Getenv("BITCOIN_MINER_PASSES"), os.Getenv("BALANCE_HISTORY_UPSTREAM"); enabled != "" || bh != "" || base != "" || features != "" {
 		if !g.catalog.valid(g) || g.catalog.Bundle != "usdb-testnet-v1" || g.catalog.BTCNetwork != "btc-mainnet" {
 			log.Fatal("Unsupported Bitcoin address network")
 		}
@@ -462,6 +482,12 @@ func main() {
 				log.Fatal("Bitcoin miner passes require a private Indexer")
 			}
 			g.ownerSlots = make(chan struct{}, 2)
+		}
+		if base != "" || features != "" {
+			g.esplora, err = newEsplora(base, features)
+			if err != nil {
+				log.Fatal("Invalid private Esplora configuration")
+			}
 		}
 		if bh != "" {
 			g.balanceHistory, err = newGateway(bh, g.chainID, g.genesis)

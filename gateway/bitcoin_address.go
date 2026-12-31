@@ -58,14 +58,18 @@ func addressScript(address string) (string, string) {
 			return "", ""
 		}
 	}
+	return address, scriptDigest(script)
+}
+
+func scriptDigest(script []byte) string {
 	hash := sha256.Sum256(script)
 	slices.Reverse(hash[:])
-	return address, hex.EncodeToString(hash[:])
+	return hex.EncodeToString(hash[:])
 }
 
 type addressQuery struct {
-	address, script, kind, pin string
-	height, page, window       uint32
+	address, script, kind, pin, after string
+	height, page, window              uint32
 }
 
 func parseAddress(resource string, u *url.URL) (addressQuery, error) {
@@ -89,7 +93,14 @@ func parseAddress(resource string, u *url.URL) (addressQuery, error) {
 	h, ok := btcNumber(params.Get("height"))
 	q.height = h
 	switch kind {
-	case "balance":
+	case "transactions":
+		if u.RawQuery != "" {
+			q.pin, q.after, _ = strings.Cut(params.Get("cursor"), ".")
+			if len(params) != 1 || params.Encode() != u.RawQuery || !digestText.MatchString(q.pin) || !digestText.MatchString(q.after) {
+				return q, invalid
+			}
+		}
+	case "utxos", "mempool", "balance":
 		if u.RawQuery != "" {
 			return q, invalid
 		}
@@ -127,7 +138,14 @@ func (g *gateway) serveAddress(w http.ResponseWriter, r *http.Request, resource 
 		return
 	}
 	slots, provider := g.balanceSlots, g.balanceHistory
-	if q.kind == "passes" {
+	activity := q.kind == "transactions" || q.kind == "utxos" || q.kind == "mempool"
+	if activity {
+		if !g.esplora.enabled(q.kind) {
+			publicError(w, &publicFailure{503, "ADDRESS_DISABLED"})
+			return
+		}
+		slots, provider = g.esplora.slots, g.esplora.rpc
+	} else if q.kind == "passes" {
 		slots, provider = g.ownerSlots, g.indexer
 	}
 	if slots == nil || provider == nil {
@@ -153,7 +171,9 @@ func (g *gateway) serveAddress(w http.ResponseWriter, r *http.Request, resource 
 		return
 	}
 	data := map[string]any{"schema_version": publicSchema, "network": "btc-mainnet", "address": q.address, "script_hash": q.script}
-	if q.kind == "passes" {
+	if activity {
+		err = g.esplora.read(ctx, q, data)
+	} else if q.kind == "passes" {
 		err = g.ownerPasses(ctx, q, data)
 	} else {
 		err = provider.addressBalance(ctx, q, data)

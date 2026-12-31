@@ -58,7 +58,8 @@ function readProbe(data: Probe & {network: Record<string, unknown>}) {
 }
 
 export function AddressFeatures({caps}: {caps:ReturnType<typeof addressCapabilities>}) {
-  const names = [caps.passes && "矿工证", caps.balance && "稳定余额", caps.balance && caps.history && "资金流"].filter(Boolean)
+  const names = [caps.passes && "矿工证", caps.balance && "稳定余额", caps.balance && caps.history && "资金流",
+    caps.transactions && "已确认交易", caps.utxos && "未花费输出", caps.mempool && "待确认交易"].filter(Boolean)
   return <small>BTC 地址 · {names.length ? names.join("、") + "（来源声明）" : "未提供查询接口"}</small>
 }
 

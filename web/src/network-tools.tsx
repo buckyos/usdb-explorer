@@ -116,7 +116,7 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
 function objectPath(route: string, page: Page) {
   if (page.btcAddress) {
     const {address, pinned, passes} = page.btcAddress
-    if (!passes.value && (pinned || !page.btcAddress.point.value)) return
+    if (!passes.value && (pinned || (!page.btcAddress.point.value && !page.btcAddress.enabled.length))) return
     return "bitcoin/address/" + address + (pinned && passes.value ? "/" + snapshotPath(passes.value) : "")
   }
   if (page.core) return corePath(page.core)

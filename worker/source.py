@@ -341,6 +341,8 @@ def fetch(host, port, path, scheme="https", timeout=13):
                             "BITCOIN_UNAVAILABLE", "BITCOIN_NOT_READY", "BITCOIN_NETWORK_MISMATCH",
                             "BITCOIN_DISABLED", "BITCOIN_TXINDEX_REQUIRED", "BITCOIN_TX_NOT_FOUND",
                             "INDEXER_INCOMPATIBLE", "BALANCE_UNSUPPORTED", "ADDRESS_DISABLED", "BALANCE_NOT_READY", "BALANCE_PRUNED",
+                            "ADDRESS_INDEX_UNAVAILABLE", "ADDRESS_INDEX_UNSUPPORTED", "ADDRESS_INDEX_LIMIT",
+                            "ADDRESS_SPEND_CONFLICT",
                             "BITCOIN_PRUNED", "BITCOIN_UNCONFIRMED", "BLOCK_NOT_FOUND",
                             "INVALID_QUERY", "INVALID_UPSTREAM_RESPONSE"):
                     raise Fault(code, response.status)
@@ -1240,7 +1242,9 @@ def core_page(op, ref, path, data, network):
     return result
 
 
-ADDRESS_OPS = {"btc-owner": ("passes", "miner_passes"), "btc-balance": ("balance", "balance"),
+ACTIVITY_OPS = {"btc-address-txs": "transactions", "btc-utxos": "utxos", "btc-mempool": "mempool"}
+ADDRESS_OPS = {**{op: (kind, kind) for op, kind in ACTIVITY_OPS.items()},
+               "btc-owner": ("passes", "miner_passes"), "btc-balance": ("balance", "balance"),
                "btc-history": ("history", "balance_history")}
 ADDRESS_TEXT = re.compile(r"(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[ac-hj-np-z02-9]{11,87})")
 
@@ -1254,6 +1258,8 @@ def address_path(op, params):
         require(set(params) == {"height", "commit", "window"} and params["window"] in ("144", "1008"))
         identifier(params["commit"], DIGEST)
         decimal(params["height"], 32)
+    elif op == "btc-address-txs" and params:
+        require(set(params) == {"cursor"} and re.fullmatch(r"[0-9a-f]{64}\.[0-9a-f]{64}", params["cursor"]))
     elif op == "btc-owner" and params:
         require(set(params) in ({"height", "state"}, {"height", "state", "cursor"}))
         decimal(params["height"], 32)
@@ -1275,6 +1281,8 @@ def address_page(op, address, path, data, network):
     result = dict(schema_version=SCHEMA, network="btc-mainnet", address=address, btc_height=h,
                   script_hash=identifier(data.get("script_hash"), DIGEST),
                   bitcoin_hash=identifier(data.get("bitcoin_hash"), DIGEST))
+    if op in ACTIVITY_OPS:
+        return activity_page(ACTIVITY_OPS[op], params.get("cursor", ""), data, result)
     if op == "btc-owner":
         state = identifier(data.get("system_state_id"), DIGEST)
         require(params.get("state", state) == state, "STATE_CHANGED", 409)
@@ -1325,4 +1333,53 @@ def address_page(op, address, path, data, network):
                                       in_sat=incoming, out_sat=outgoing))
         previous, left = int(balance), right
     require(str(previous) == result["balance_sat"], "STATE_CHANGED", 409)
+    return result
+
+def activity_page(kind, cursor, data, result):
+    tip, height = result["bitcoin_hash"], result["btc_height"]
+    require(data.get("genesis") == BTC_GENESIS and height and tip != BTC_GENESIS,
+            "BITCOIN_NETWORK_MISMATCH", 409)
+    require(not cursor or cursor.startswith(tip + "."), "STATE_CHANGED", 409)
+    limit = {"transactions": 25, "utxos": 1000, "mempool": 50}[kind]
+    rows = data.get("items")
+    require(data.get("kind") == kind and type(rows) is list and len(rows) <= limit)
+    result.update(kind=kind, genesis=BTC_GENESIS, items=[])
+    blocks, hashes = {0: BTC_GENESIS, height: tip}, {BTC_GENESIS: 0, tip: height}
+    states, seen, previous, total = {}, set(), height, 0
+    for raw in rows:
+        require(type(raw) is dict and type(raw.get("confirmed")) is bool)
+        txid = identifier(raw.get("txid"), DIGEST)
+        confirmed = raw["confirmed"]
+        row = dict(txid=txid, confirmed=confirmed)
+        if confirmed:
+            h, block = uint32(raw.get("block_height")), identifier(raw.get("block_hash"), DIGEST)
+            require(kind != "mempool" and h <= previous and blocks.setdefault(h, block) == block
+                    and hashes.setdefault(block, h) == h, "STATE_CHANGED", 409)
+            row.update(block_height=h, block_hash=block)
+            if kind == "transactions":
+                previous = h
+        else:
+            require(kind != "transactions" and "block_height" not in raw and "block_hash" not in raw)
+        if kind == "utxos":
+            row.update(vout=uint32(raw.get("vout")), value_sat=sats(raw.get("value_sat")))
+            total += int(row["value_sat"])
+            require(total <= MAX_SATS and states.setdefault(txid, row.get("block_hash")) == row.get("block_hash"))
+        else:
+            row.update(received_sat=sats(raw.get("received_sat")), spent_sat=sats(raw.get("spent_sat")),
+                       fee_sat=sats(raw.get("fee_sat")))
+            require(int(row["received_sat"]) + int(row["fee_sat"]) <= MAX_SATS)
+        key = (txid, row.get("vout"))
+        require(key not in seen and not cursor.endswith(txid))
+        seen.add(key)
+        result["items"].append(row)
+    if kind == "transactions" and len(rows) == limit:
+        result["next_cursor"] = tip + "." + result["items"][-1]["txid"]
+        require(data.get("next_cursor") == result["next_cursor"])
+    else:
+        require("next_cursor" not in data)
+    if kind == "mempool":
+        require(data.get("limited") is (len(rows) == limit))
+        result["limited"] = data["limited"]
+    else:
+        require("limited" not in data)
     return result

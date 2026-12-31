@@ -33,6 +33,9 @@ def fields(value, required, optional=()):
         raise ValueError(f"invalid configuration fields; required={sorted(required)}, optional={sorted(optional)}")
 
 
+ESPLORA_FEATURES = ("transactions", "utxos", "mempool")
+
+
 def endpoint(value, *, origin=False):
     """Only accept unambiguous HTTP endpoints; keep credentials in the private network layer."""
     if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value) or any(c in value for c in '$;{}\\"'):
@@ -152,12 +155,26 @@ def load_config(path, kit):
     else:
         anchors = {}
     addresses = value.get("bitcoin_addresses", {})
-    fields(addresses, set(), {"miner_passes", "balance_history_url"})
+    fields(addresses, set(), {"miner_passes", "balance_history_url", "esplora"})
     if addresses and (value["network"] != "usdb-testnet-v1" or identity.get("btc_network_id") != "btc-mainnet"):
         raise ValueError("bitcoin_addresses requires testnet-v1 with Bitcoin mainnet")
     passes = addresses.get("miner_passes", False)
     if type(passes) is not bool or (passes and not rpc.get("indexer_url")):
         raise ValueError("bitcoin_addresses.miner_passes requires a boolean and a private indexer_url when enabled")
+    if "esplora" in addresses:
+        source = addresses["esplora"]
+        fields(source, {"url"}, ESPLORA_FEATURES)
+        base = endpoint(source["url"])
+        if base.path not in ("", "/", "/api", "/api/") or any(c in source["url"] for c in "?#"):
+            raise ValueError("Esplora requires an origin or /api base")
+        if rpc["mode"] == "local-node":
+            if base.scheme != "http" or base.hostname not in {"127.0.0.1", "localhost", "::1"}:
+                raise ValueError("local-node Esplora requires HTTP loopback")
+        elif base.scheme != "https":
+            raise ValueError("external Esplora requires HTTPS")
+        switches = [source.get(key, True) for key in ESPLORA_FEATURES]
+        if any(type(value) is not bool for value in switches) or not any(switches):
+            raise ValueError("Esplora requires boolean switches and at least one enabled capability")
     if "balance_history_url" in addresses:
         bh = endpoint(addresses["balance_history_url"], origin=True)
         if rpc["mode"] == "local-node":
@@ -296,6 +313,26 @@ def local_rpc_config(config, *, host):
         routes.append(f"    location = /{route} {{\n"
                       f"        if ($request_method != POST) {{ return 405; }}\n"
                       f"        {header}\n        proxy_pass {upstream};\n    }}\n")
+    if source := config.get("bitcoin_addresses", {}).get("esplora"):
+        # Both hops check the original URI. Never expose a general-purpose relay.
+        upstream = source["url"].rstrip("/") + "/" if host else "http://unix:/run/usdb-rpc/upstream.sock:/esplora/"
+        authority = endpoint(upstream).netloc if host else "localhost"
+        paths = {"transactions": "txs/chain(/[0-9a-f]{64})?", "utxos": "utxo", "mempool": "txs/mempool"}
+        allowed = "|".join(path for key, path in paths.items() if source.get(key, True))
+        pattern = "^/esplora/(block-height/[0-9]{1,10}|blocks/tip/(height|hash)|address/[a-zA-Z0-9]{14,90}/(" + allowed + "))$"
+        routes.append(f"""    location ^~ /esplora/ {{
+        if ($request_method != GET) {{ return 405; }}
+        if ($request_uri !~ "{pattern}") {{ return 404; }}
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host {authority};
+        proxy_set_header Content-Length "";
+        proxy_ignore_headers X-Accel-Redirect;
+        proxy_read_timeout 6s;
+        proxy_next_upstream off;
+        proxy_pass {upstream};
+    }}
+""")
     health = ("    location = /healthz { return 200 'host relay ready'; }\n" if host else
               "    location = /healthz {\n"
               "        proxy_connect_timeout 1s;\n        proxy_read_timeout 1s;\n"
@@ -542,6 +579,10 @@ def compose_document(config, identity, lock, root):
             "http://rpc-relay:8080/bitcoin" if rpc["mode"] == "local-node" else core["bitcoin_url"])
         gateway["volumes"].append(f"{core['auth_file']}:/config/bitcoin.auth:ro")
     addresses = config.get("bitcoin_addresses", {})
+    if source := addresses.get("esplora"):
+        services["gateway"]["environment"].update(
+            ESPLORA_UPSTREAM="http://rpc-relay:8080/esplora" if rpc["mode"] == "local-node" else source["url"],
+            ESPLORA_FEATURES=",".join(key for key in ESPLORA_FEATURES if source.get(key, True)))
     if addresses.get("miner_passes"):
         services["gateway"]["environment"]["BITCOIN_MINER_PASSES"] = "1"
     if bh := addresses.get("balance_history_url"):

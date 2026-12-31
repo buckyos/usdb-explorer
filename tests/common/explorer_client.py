@@ -340,3 +340,21 @@ def address_records():
     tx = result["/api/usdb/v1/bitcoin/transactions/" + TX[2:] + "?block=" + BTC_HASH]
     tx["outputs"][0]["address"] = tx["inputs"][0]["prevout"]["address"] = BTC_ADDRESS
     return result
+
+def activity_records():
+    result = address_records()
+    result["/api/usdb/v1/overview"]["bitcoin_address_capabilities"].update(transactions=True, utxos=True, mempool=True)
+    data = dict(schema_version=source.SCHEMA, network="btc-mainnet", address=BTC_ADDRESS, script_hash=BTC_SCRIPT,
+                btc_height=967967, bitcoin_hash=BTC_TIP, genesis=source.BTC_GENESIS)
+    confirmed = dict(confirmed=True, block_height=967957, block_hash=BTC_HASH)
+    tx = dict(received_sat="420000", spent_sat="12000", fee_sat="1500")
+    rows = [dict(tx, **confirmed, txid=f"{i+10:064x}") for i in range(25)]
+    cursor = BTC_TIP + "." + rows[-1]["txid"]
+    result[ADDRESS_API+"transactions"] = dict(data, kind="transactions", items=rows, next_cursor=cursor)
+    result[ADDRESS_API+"transactions?cursor="+cursor] = dict(data, kind="transactions", items=[])
+    result[ADDRESS_API+"utxos"] = dict(data, kind="utxos", items=[
+        dict(txid=rows[0]["txid"], vout=1, value_sat="420000", **confirmed),
+        dict(txid="a"*64, vout=0, value_sat="50000", confirmed=False)])
+    result[ADDRESS_API+"mempool"] = dict(data, kind="mempool", limited=True, items=[
+        dict(tx, txid=f"{i+100:064x}", confirmed=False, received_sat="0") for i in range(50)])
+    return result

@@ -93,7 +93,7 @@ class LiveBitcoinAddress(unittest.TestCase):
         live = Live(ORIGIN)
         address = os.environ["EXPLORER_LIVE_BTC_ADDRESS"]
         caps = live.head().get("bitcoin_address_capabilities", {})
-        self.assertTrue(caps.get("miner_passes") or caps.get("balance"))
+        self.assertTrue(any(caps.get(key) for _, key in source.ADDRESS_OPS.values() if key != "balance_history"))
         scripts = set()
 
         def query(op, **params):
@@ -127,6 +127,13 @@ class LiveBitcoinAddress(unittest.TestCase):
                     series = query("btc-history", height=point["btc_height"], commit=point["commit"], window=window)
                     self.assertEqual(series["bitcoin_hash"], point["bitcoin_hash"])
                     self.assertEqual(series["balance_sat"], point["balance_sat"])
+        for op, kind in source.ACTIVITY_OPS.items():
+            if caps.get(kind):
+                first = query(op)
+                if "next_cursor" in first:
+                    second = query(op, cursor=first["next_cursor"])
+                    self.assertEqual(first["bitcoin_hash"], second["bitcoin_hash"])
+                    self.assertTrue({t["txid"] for t in first["items"]}.isdisjoint(t["txid"] for t in second["items"]))
         self.assertEqual(len(scripts), 1)
 
 

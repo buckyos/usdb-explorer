@@ -36,3 +36,23 @@
   .btc-totals { gap: 7px 12px }
   .btc-totals b { font-size: 14px }
 }
+
+.btc-activity { scroll-margin-top: 16px; min-width: 0 }
+.btc-activity .switch { margin-bottom: 10px }
+.btc-activity .switch button { color: var(--muted); background: var(--paper) }
+.btc-activity .switch button[aria-pressed=true] { background: var(--tint); color: var(--accent); box-shadow: none }
+.btc-activity p { margin-top: 10px }
+.btc-observation, .btc-activity-row { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; margin-top: 10px }
+.btc-activity-row { border-top: 1px solid var(--edge); padding-top: 10px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.btc-activity-row > :first-child { min-width: 0; flex: 1 1 240px }
+.btc-activity-row > :last-child { text-align: right; margin-left: auto }
+.btc-activity-row > div + div { flex-basis: 25% }
+.btc-activity-row .copy-value { font: 12px/1.5 monospace }
+.btc-activity-row small { display: block }
+.btc-activity-row .btc-incoming { color: var(--good) }
+.btc-pending { color: #844709 }
+@media (max-width: 760px) {
+  .btc-activity-row > :first-child { flex-basis: 100% }
+  .btc-activity-row > div + div { flex: 1 0 110px; font-size: 13px }
+  .btc-activity .switch button { padding: 5px 7px }
+}

@@ -2,7 +2,7 @@ import {base58check, bech32, bech32m, hex} from "@scure/base"
 import {sha256} from "@noble/hashes/sha2.js"
 import {app, identity, registry, ReadError, type ReadScope} from "./networks"
 import {check, decimal, digest, get, object, text, passId, snapshotPath, type RecordData} from "./read-common"
-import {matchAnchor, sats, uint} from "./bitcoin-read"
+import {genesis, matchAnchor, sats, uint} from "./bitcoin-read"
 import type {Overview, Snapshot} from "./read"
 
 const legacy = base58check(sha256)
@@ -32,10 +32,13 @@ export function addressCapabilities(value: unknown) {
   const caps = value as RecordData | undefined
   const enabled = caps?.version === 1
   return {passes: enabled && caps.miner_passes === true, balance: enabled && caps.balance === true,
-    history: enabled && caps.balance_history === true}
+    history: enabled && caps.balance_history === true, transactions:enabled && caps.transactions === true,
+    utxos:enabled && caps.utxos === true, mempool:enabled && caps.mempool === true}
 }
 
-const operations = {passes:"btc-owner", balance:"btc-balance", history:"btc-history"}
+const activityOps = {transactions:"btc-address-txs", utxos:"btc-utxos", mempool:"btc-mempool"}
+export type ActivityKind = keyof typeof activityOps
+const operations = {...activityOps, passes:"btc-owner", balance:"btc-balance", history:"btc-history"}
 type Target = NonNullable<ReturnType<typeof mainnetAddress>>
 function reader(target: Target, view: Overview, scope: ReadScope) {
   return async (op: keyof typeof operations, params = "") => {
@@ -136,7 +139,64 @@ export async function readAddress(raw: string, pin: Snapshot | undefined, query:
   const current = point.value
   const loadHistory = caps.history && current && current.historyFloor <= current.n ?
     (window: number, signal: AbortSignal) => history(reader(target, view, {...scope, signal}), current, window) : undefined
-  return {...target, passes, point, pinned:!!pin, history:loadHistory}
+  const enabled = (Object.keys(activityOps) as ActivityKind[]).filter(kind => caps[kind])
+  const activity = async (kind:ActivityKind, cursor:string, signal:AbortSignal) => {
+    check(enabled.includes(kind), "ADDRESS_DISABLED")
+    check(!cursor || kind === "transactions" && /^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(cursor), "INVALID_QUERY")
+    const {data,n,btcHash} = await reader(target,view,{...scope,signal})(kind,cursor && "cursor="+cursor)
+    const evidence = (height:number, hash:string) => {
+      matchAnchor(view,height,hash)
+      if (current) check((height === current.n) === (hash === current.btcHash),"CHAIN_CONFLICT")
+      if (passes.value) check((height === Number(passes.value.height)) === (hash === passes.value.btcHash),"CHAIN_CONFLICT")
+    }
+    return activityPage(data,kind,cursor,n,btcHash,evidence)
+  }
+  return {...target, passes, point, pinned:!!pin, history:loadHistory, enabled, activity, source:scope.sourceId}
 }
 export type AddressPage = Awaited<ReturnType<typeof readAddress>>
 export type AddressBuckets = Awaited<ReturnType<typeof history>>
+
+function activityPage(data:RecordData, kind:ActivityKind, cursor:string, n:number, hash:string,
+                      evidence:(height:number, hash:string) => void) {
+  check(n && data.genesis === genesis && hash !== genesis, "BITCOIN_NETWORK_MISMATCH")
+  check(!cursor || cursor.startsWith(hash+"."), "STATE_CHANGED")
+  const limit = {transactions:25,utxos:1000,mempool:50}[kind]
+  check(data.kind === kind && Array.isArray(data.items) && data.items.length <= limit)
+  const blocks = new Map<number,string>([[0,genesis],[n,hash]]), heights = new Map([[genesis,0],[hash,n]])
+  const states = new Map<string,string>(), seen = new Set<string>()
+  let previous = n, total = 0n
+  evidence(n,hash)
+  const rows = data.items.map(raw => {
+    const row = object(raw), id = text(row.txid,digest)
+    check(typeof row.confirmed === "boolean")
+    let block
+    if (row.confirmed) {
+      const h = uint(row.block_height,0,previous), b = text(row.block_hash,digest)
+      check(kind !== "mempool" && (blocks.get(h) ?? b) === b && (heights.get(b) ?? h) === h, "CHAIN_CONFLICT")
+      evidence(h,b)
+      blocks.set(h,b)
+      heights.set(b,h)
+      if (kind === "transactions") previous = h
+      block = {height:h,hash:b}
+    } else check(kind !== "transactions" && !("block_height" in row || "block_hash" in row))
+    if (kind === "utxos") {
+      const vout = uint(row.vout), value = sats(row.value_sat), key = id+":"+vout
+      const status = block?.hash ?? ""
+      total += BigInt(value)
+      check(total <= 2100000000000000n && !seen.has(key) && (states.get(id) ?? status) === status)
+      states.set(id,status)
+      seen.add(key)
+      return {id,block,key,vout,value}
+    }
+    check(!seen.has(id) && !cursor.endsWith(id))
+    seen.add(id)
+    const received = sats(row.received_sat), spent = sats(row.spent_sat), fee = sats(row.fee_sat)
+    check(BigInt(received)+BigInt(fee) <= 2100000000000000n)
+    return {id,block,key:id,received,spent,fee}
+  })
+  const next = kind === "transactions" && rows.length === limit ? hash+"."+rows.at(-1)!.id : undefined
+  const limited = kind === "mempool" ? rows.length === limit : undefined
+  check(data.next_cursor === next && data.limited === limited)
+  return {kind,n,hash,rows,next,limited}
+}
+export type ActivityPage = ReturnType<typeof activityPage>

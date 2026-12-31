@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-bitcoin-esplora",
+  "type": "added",
+  "scopes": ["gateway", "deployment", "explorer", "documentation", "testing"],
+  "summary": "网站和 BuckyOS App 可通过可选的 Esplora 索引查询 Bitcoin 地址活动",
+  "details": [
+    "Gateway 可独立启用已确认交易、未花费输出和待确认交易。地址页按需查询，标明索引高度、查询时间和返回上限。翻页期间链头变化时需重新查询。",
+    "默认关闭。Gateway 直接读取指定的 Esplora HTTP 服务，既有矿工证、余额、节点同步与出块流程无需该服务。索引中断或结果冲突时仅对应面板报错，不回退到公共地址服务。"
+  ],
+  "operator_actions": [
+    "需要地址活动时，按 docs/client/bitcoin-addresses.md 配置 bitcoin_addresses.esplora，执行 down、prepare --replace、preflight、up 和 check，再用公开样本验证所选查询。回退旧 CLI 前移除 esplora 子节。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

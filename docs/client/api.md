@@ -92,6 +92,13 @@ M5.3 的[数据源管理](networks.md#app-自主数据源)只在 App 中开放�
 | `btc-owner` | `address`，固定快照时加 `height,state`，续页再加 `cursor` | `/api/usdb/v1/bitcoin/addresses/{address}/passes` | `miner_passes` |
 | `btc-balance` | `address` | `/api/usdb/v1/bitcoin/addresses/{address}/balance` | `balance` |
 | `btc-history` | `address,height,commit,window` | `/api/usdb/v1/bitcoin/addresses/{address}/history` | `balance_history`，先从余额读取高度与提交 |
+| `btc-address-txs` | `address`，可选 `cursor` | `/api/usdb/v1/bitcoin/addresses/{address}/transactions` | `transactions` |
+| `btc-utxos` | `address` | `/api/usdb/v1/bitcoin/addresses/{address}/utxos` | `utxos` |
+| `btc-mempool` | `address` | `/api/usdb/v1/bitcoin/addresses/{address}/mempool` | `mempool` |
+
+[地址活动](bitcoin-addresses.md#m574-地址活动)返回 `kind`、主网 `genesis`、索引 `btc_height`、`bitcoin_hash` 及 `items`。每项含 `txid`、`confirmed`，仅已确认项有 `block_height` 和 `block_hash`。交易含字符串 `received_sat`、`spent_sat` 和整笔 `fee_sat`，未花费输出含 `vout` 和字符串 `value_sat`。已确认交易满 25 笔时 `next_cursor` 为 `{tip_hash}.{last_txid}`，两个分段各为 64 位小写十六进制。待确认交易达到 50 笔时 `limited=true`。未花费输出和待确认交易不接受续页参数。
+
+`ADDRESS_INDEX_UNSUPPORTED` 表示上游缺少接口，`ADDRESS_INDEX_UNAVAILABLE` 表示暂不可用，`ADDRESS_INDEX_LIMIT` 表示超出大小或输出数量限制。`ADDRESS_SPEND_CONFLICT` 表示同页重复花费同一输出。`STATE_CHANGED` 时丢弃游标重新开始。
 
 ### 双链查询与续页
 

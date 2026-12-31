@@ -2,7 +2,7 @@ import {app, identity, ReadError, type ReadScope} from "./networks"
 import {bitcoinRef, check, decimal, digest, get, height, object, text, timestamp, type RecordData} from "./read-common"
 import type {Overview} from "./read"
 
-const genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+export const genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
 const maxSats = 21000000n * 100000000n
 const steps = {stats: "btc-stats", status: "btc-status", blocks: "btc-blocks", block: "btc-block", transactions: "btc-tx"}
 
