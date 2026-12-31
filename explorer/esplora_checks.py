@@ -153,10 +153,11 @@ def metrics(config):
     return values or dict(status="METRICS_UNAVAILABLE")
 
 
-def storage(root, config, *, allocated=False):
-    data = root / "index"
+def storage(root, config, *, allocated=False, preparing=False):
+    data = root.parent if preparing and not root.exists() else root / "index"
     free = shutil.disk_usage(data).free
-    result = dict(free_bytes=free, below_reserve=free < config["min_free_gib"] * GIB)
+    reserve = config["min_free_gib"] * GIB
+    result = dict(free_bytes=free, reserve_bytes=reserve, below_reserve=free <= reserve)
     if allocated:
         try:
             du = subprocess.run(["du", "-sx", "-B1", "--", str(data)], check=True,
@@ -200,6 +201,7 @@ def observe(url, *, managed=None, root=None, phase="check", samples=1, interval=
         report["first_ok_ms"] = successes[0]["elapsed_ms"]
         report["probe_p95_ms"] = sorted(r["probe_ms"] for r in successes)[math.ceil(len(successes) * .95) - 1]
     if managed:
+        report["mode"] = managed.get("mode", "full")
         report["below_reserve"] = any(r["below_reserve"] for r in rows)
         rss = [r["metrics"]["process_memory_rss"] for r in rows if "process_memory_rss" in r["metrics"]]
         if rss:

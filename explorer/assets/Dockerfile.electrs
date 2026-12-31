@@ -1,7 +1,5 @@
-# Operator-built optional image. Supply reviewed, digest-pinned bookworm base images.
-ARG RUST_IMAGE
-ARG RUNTIME_IMAGE
-FROM ${RUST_IMAGE} AS build
+# Optional service built with Rust 1.94.1 Bookworm and Debian Bookworm slim.
+FROM docker.io/library/rust@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang libclang-dev cmake pkg-config git && rm -rf /var/lib/apt/lists/*
@@ -12,7 +10,7 @@ RUN git init && git remote add origin https://github.com/Blockstream/electrs.git
     && git checkout --detach FETCH_HEAD && test "$(git rev-parse HEAD)" = "$ELECTRS_REV"
 RUN cargo build --locked --release --bin electrs --jobs 2
 
-FROM ${RUNTIME_IMAGE}
+FROM docker.io/library/debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 LABEL org.opencontainers.image.source="https://github.com/Blockstream/electrs" \
       org.opencontainers.image.revision="251e99dbc49be93ca61fbc2541d7219374a3cf80"
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
@@ -20,5 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
 COPY --from=build /src/target/release/electrs /usr/local/bin/electrs
 COPY --from=build /src/LICENSE /usr/share/doc/electrs/LICENSE
 USER 65532:65532
-RUN /usr/local/bin/electrs --help | grep -q -- '--jsonrpc-import'
+RUN /usr/local/bin/electrs --help | grep -q -- '--jsonrpc-import' \
+    && /usr/local/bin/electrs --help | grep -q -- '--lightmode' \
+    && timeout 3 stat -f -c '%a %S' /data
 ENTRYPOINT ["/usr/local/bin/electrs"]

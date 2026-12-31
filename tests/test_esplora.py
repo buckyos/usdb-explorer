@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -64,6 +65,88 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(value.encode())
 
 
+class DiskGuardTest(unittest.TestCase):
+    """Exercise the actual PID 1 script with a synthetic capacity reading and real child process."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.capacity = self.folder / "capacity"
+        self.started = self.folder / "started"
+        self.stopped = self.folder / "stopped"
+        self.guard = KIT / "assets/guard-electrs.sh"
+        self.env = dict(os.environ, PATH=f"{self.folder}:" + os.environ["PATH"])
+        for name, code in {
+            "stat": 'test "$4" = "/data" || exit 1\ncat capacity',
+            "sleep": 'exec /bin/sleep 0.05',
+            "sample": 'trap "touch stopped; exit 0" TERM\ntouch started\nwhile :; do /bin/sleep 0.02; done',
+        }.items():
+            script = self.folder / name
+            script.write_text("#!/bin/sh\n" + code + "\n")
+            script.chmod(0o700)
+
+    def start(self, *args):
+        proc = subprocess.Popen(["/bin/sh", self.guard, "8192", *args], cwd=self.folder,
+                                env=self.env, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(proc.stderr.close)
+
+        def cleanup():
+            if proc.poll() is None:
+                os.killpg(proc.pid, 9)
+                proc.wait(timeout=2)
+
+        self.addCleanup(cleanup)
+        return proc
+
+    def running(self):
+        self.capacity.write_text("3 4096")
+        proc = self.start("sample")
+        for _ in range(200):
+            if self.started.exists():
+                return proc
+            if proc.poll() is not None:
+                self.fail(proc.stderr.read())
+            time.sleep(.01)
+        self.fail("sample process did not start")
+
+    def test_block_at_threshold_or_when_probe_fails(self):
+        for raw, code in (("2 4096", 75), ("0 4096", 75), ("? ?", 76), ("1 0", 76), ("", 76)):
+            with self.subTest(raw=raw):
+                self.capacity.write_text(raw)
+                proc = self.start("sample")
+                self.assertEqual(proc.wait(timeout=3), code, proc.stderr.read())
+                self.assertFalse(self.started.exists())
+
+    def test_shutdown_on_capacity_loss_and_manual_recovery(self):
+        proc = self.running()
+        next_value = self.folder / "next"
+        next_value.write_text("1 4096")
+        next_value.replace(self.capacity)
+        self.assertEqual(proc.wait(timeout=3), 75, proc.stderr.read())
+        self.assertTrue(self.stopped.exists())
+        self.stopped.unlink()
+        self.started.unlink()
+        proc = self.running()
+        proc.terminate()
+        self.assertEqual(proc.wait(timeout=3), 0, proc.stderr.read())
+        self.assertTrue(self.stopped.exists())
+
+    def test_failed_measurement_stops_child(self):
+        proc = self.running()
+        self.capacity.unlink()
+        self.assertEqual(proc.wait(timeout=3), 76, proc.stderr.read())
+        self.assertTrue(self.stopped.exists())
+
+    def test_propagate_indexer_failure(self):
+        self.capacity.write_text("3 4096")
+        for code in (0, 42, 75, 76):
+            with self.subTest(code=code):
+                proc = self.start("/bin/sh", "-c", f"exit {code}")
+                expected = 1 if code in (75, 76) else code
+                self.assertEqual(proc.wait(timeout=3), expected, proc.stderr.read())
+
+
 class EsploraTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -98,7 +181,7 @@ class EsploraTest(unittest.TestCase):
     def cli(self, action, *extra, code=0, error=None, gateway=False):
         out, err = io.StringIO(), io.StringIO()
         args = ["esplora", action, "--gateway-state-dir" if gateway else "--state-dir", str(self.state), *extra]
-        if action == "prepare":
+        if action in ("prepare", "install"):
             public.write_json(self.input, self.config)
             args.extend(["--config", str(self.input)])
         with redirect_stdout(out), redirect_stderr(err):
@@ -109,7 +192,11 @@ class EsploraTest(unittest.TestCase):
         if error:
             self.assertIn(error, err.getvalue())
             return
-        self.assertFalse(err.getvalue())
+        if action == "install":
+            self.assertIn(err.getvalue(), ("Building electrs locally. The first build may take up to two hours.\n",
+                                            "Pulling the pinned electrs image.\n", ""))
+        else:
+            self.assertFalse(err.getvalue())
         return json.loads(out.getvalue())
 
     def test_isolated_compose(self):
@@ -128,8 +215,12 @@ class EsploraTest(unittest.TestCase):
         self.assertIn("--jsonrpc-import", service["command"])
         self.assertNotIn("--cookie", service["command"])
         self.assertTrue(service["read_only"])
-        self.assertEqual([v["read_only"] for v in service["volumes"]], [False, True])
-        self.assertEqual({v["source"] for v in service["volumes"]}, {str(self.auth), str(self.state / "index")})
+        self.assertEqual([v["read_only"] for v in service["volumes"]], [False, True, True])
+        self.assertEqual({v["source"] for v in service["volumes"]},
+                         {str(self.auth), str(self.state / "index"), str(self.state / "runtime/guard-electrs.sh")})
+        self.assertEqual(service["entrypoint"], ["/bin/sh", "/guard-electrs.sh", str(checks.GIB),
+                                                 "/usr/local/bin/electrs"])
+        self.assertNotIn("--lightmode", service["command"])
         self.assertEqual(service["mem_limit"], "4g")
         self.assertEqual(service["cpus"], 2)
         self.cli("prepare", code=1, error="--replace")
@@ -140,12 +231,156 @@ class EsploraTest(unittest.TestCase):
             self.cli("prepare", code=1, error="independent state directory")
             self.assertEqual(list(self.state.parent.iterdir()), [])
             self.state = self.state.parent.parent
+        self.validate_compose()
+
+    def validate_compose(self):
         if shutil.which("docker") and subprocess.run(["docker", "compose", "version"], capture_output=True).returncode == 0:
             subprocess.run(["docker", "compose", "-f", self.state / "runtime/compose.json", "config", "--quiet"],
                            check=True, timeout=15)
 
+    def test_light_mode_is_bound_to_the_index(self):
+        self.config["mode"] = "light"
+        report = self.cli("prepare")
+        self.assertEqual(report["mode"], "light")
+        self.assertTrue(report["disk_guard"])
+        config, doc = esplora.deployment(self.state)
+        self.assertEqual(config["mode"], "light")
+        service = doc["services"]["electrs"]
+        self.assertEqual(service["command"].count("--lightmode"), 1)
+        self.assertEqual(service["restart"], "no")
+        with mock.patch.object(public, "docker", side_effect=AssertionError("unexpected Docker access")):
+            self.config.pop("mode")
+            self.cli("prepare", "--replace", code=1, error="mode cannot change")
+            self.config.update(mode="full", image="build")
+            self.cli("install", "--replace", code=1, error="mode cannot change")
+            guard = self.state / "runtime/guard-electrs.sh"
+            guard.write_text("exit 0")
+            self.cli("up", code=1, error="deployment file changed")
+
+    def test_legacy_full_needs_guard_before_start(self):
+        self.cli("prepare")
+        runtime = self.state / "runtime"
+        data = self.state / "index/data"
+        data.write_text("existing full index")
+        manifest = public.read_json(runtime / "esplora.json")
+        doc = public.read_json(runtime / "compose.json")
+        service = doc["services"]["electrs"]
+        service["volumes"].pop()
+        service["entrypoint"] = ["/usr/local/bin/electrs"]
+        public.write_json(runtime / "compose.json", doc)
+        (runtime / "guard-electrs.sh").unlink()
+        manifest.pop("mode")
+        manifest["files"].pop("guard-electrs.sh")
+        manifest["files"]["compose.json"] = public.digest(runtime / "compose.json")
+        public.write_json(runtime / "esplora.json", manifest)
+        with (mock.patch.object(esplora, "containers", return_value=[]) as containers,
+              mock.patch.object(public, "compose") as compose,
+              mock.patch.object(checks, "metrics", return_value={})):
+            before = self.cli("status")
+            self.assertEqual(before["mode"], "full")
+            self.assertFalse(before["disk_guard"])
+            self.cli("up", code=1, error="legacy index")
+            compose.assert_not_called()
+            self.cli("down")
+            self.config["mode"] = "light"
+            self.cli("prepare", "--replace", code=1, error="mode cannot change")
+            self.config["mode"] = "full"
+            self.cli("prepare", "--replace")
+            containers.return_value = [{"State": {"Status": "exited", "ExitCode": 75}}]
+            after = self.cli("status")
+            self.assertTrue(after["disk_guard"] and after["guard_stop"])
+            self.assertEqual(after["exit_codes"], [75])
+            self.assertEqual(data.read_text(), "existing full index")
+
+    def test_local_build_isolated_and_pinned(self):
+        self.config.update(image="build", mode="light")
+        self.cli("prepare", code=1, error="esplora install")
+        image_id = "sha256:" + "a" * 64
+        info = dict(Id=image_id, Config={"Labels": {
+            "org.opencontainers.image.source": "https://github.com/Blockstream/electrs",
+            "org.opencontainers.image.revision": esplora.ELECTRS_REVISION}})
+        calls = []
+
+        def docker(args, **kwargs):
+            calls.append(args)
+            if args[0] == "buildx":
+                self.assertIn("--load", args)
+                context = Path(args[-1])
+                self.assertEqual(list(context.iterdir()), [context / "Dockerfile"])
+                recipe = (context / "Dockerfile").read_text()
+                self.assertEqual(recipe.count("@sha256:"), 2)
+                self.assertIn(esplora.ELECTRS_REVISION, recipe)
+                self.assertNotIn(str(self.auth), recipe)
+                return
+            self.assertEqual(args[:2], ["image", "inspect"])
+            return mock.Mock(stdout=json.dumps([info]))
+
+        with (mock.patch.object(public, "require_local_docker"),
+              mock.patch.object(public, "docker", side_effect=docker),
+              mock.patch.object(checks.shutil, "disk_usage", return_value=mock.Mock(free=2 * checks.GIB))):
+            report = self.cli("install")
+            self.assertEqual(report["status"], "INSTALLED")
+            self.assertEqual(report["image"], image_id)
+            self.assertEqual(calls[0][-2], calls[1][-1])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(public.read_json(self.input)["image"], "build")
+            config, doc = esplora.deployment(self.state)
+            self.assertEqual(config["image"], image_id)
+            service = doc["services"]["electrs"]
+            self.assertEqual(service["image"], image_id)
+            self.assertEqual(service["pull_policy"], "never")
+            self.validate_compose()
+            self.assertIn("--lightmode", service["command"])
+            with (mock.patch.object(esplora, "containers", return_value=[]),
+                  mock.patch.object(public, "require_resources"),
+                  mock.patch.object(checks, "core_tip", return_value=123),
+                  mock.patch.object(public, "compose") as compose):
+                self.cli("up")
+                compose.assert_called_once()
+                self.assertEqual(calls[-1], ["image", "inspect", image_id])
+                info["Id"] = "sha256:" + "b" * 64
+                self.cli("up", code=1, error="mismatch")
+                compose.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                esplora.verify_built_image(image_id)
+            info["Config"]["Labels"].clear()
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                esplora.verify_built_image("local:test")
+
+    def test_install_preserves_generation_on_failure(self):
+        image = self.config["image"]
+        info = dict(Id="sha256:" + "b" * 64, RepoDigests=[image])
+        with (mock.patch.object(public, "require_local_docker"),
+              mock.patch.object(esplora, "containers", return_value=[]) as containers,
+              mock.patch.object(public, "docker", return_value=mock.Mock(stdout=json.dumps([info]))) as docker,
+              mock.patch.object(checks.shutil, "disk_usage", return_value=mock.Mock(free=checks.GIB)) as disk):
+            self.cli("install", code=1, error="disk space")
+            self.assertFalse(self.state.exists())
+            docker.assert_not_called()
+            disk.return_value.free = 2 * checks.GIB
+            self.assertEqual(self.cli("install")["image"], image)
+            self.assertEqual([call.args[0] for call in docker.call_args_list],
+                             [["pull", image], ["image", "inspect", image]])
+            old = public.file_hashes(self.state)
+            containers.return_value = [object()]
+            self.cli("install", "--replace", code=1, error="esplora down")
+            containers.return_value = []
+            self.config["image"] = "example.test/electrs@sha256:" + "ee" * 32
+            self.cli("install", "--replace", code=1, error="digest mismatch")
+            self.config["image"] = image
+            self.config["cpus"] += 1
+            disk.side_effect = [mock.Mock(free=2 * checks.GIB), mock.Mock(free=0)]
+            self.cli("install", "--replace", code=1, error="reserve reached")
+            disk.side_effect = None
+            docker.side_effect = subprocess.CalledProcessError(1, "docker")
+            self.cli("install", "--replace", code=1, error="electrs pull failed")
+            self.config["image"] = "build"
+            self.cli("install", "--replace", code=1, error="electrs build failed")
+            self.assertEqual(old, public.file_hashes(self.state))
+
     def test_invalid_settings_and_unsafe_paths(self):
-        for key, value in (("image", "electrs:latest"), ("url", "http://0.0.0.0:3000"),
+        for key, value in (("mode", True), ("mode", "Light"), ("image", "sha256:1234"),
+                           ("min_free_gib", 2**33), ("image", "electrs:latest"), ("url", "http://0.0.0.0:3000"),
                            ("url", "http://127.0.0.1:8332"), ("bitcoin_url", "http://127.0.0.1:8888/other"),
                            ("cpus", True), ("memory_gib", 0), ("min_free_gib", -1),
                            ("auth_file", "relative"), ("auth_file", str(self.state / "auth")),

@@ -7,6 +7,7 @@
 | --- | --- |
 | 安装后交互配置节点连接、Nginx 与水龙头，或修改已有配置 | [交互式 setup](setup.md) |
 | 查看网络概览、查询矿工证、接入 BTC 索引器 | [USDB 专页](usdb-pages.md) |
+| 安装或接入可选 Esplora 地址索引，选择 Light / Full 和设置磁盘保护 | [Esplora 运维](../products/esplora.md) |
 | 核验区块奖励、手续费分账与历史矿工证 | [区块经济明细与验收](block-economics.md) |
 | 领取测试币、启用水龙头、矿工补款与恢复 | [测试网水龙头](faucet.md) |
 | 查区块、交易、地址，理解空链和数据延迟 | [使用浏览器](using-explorer.md) |

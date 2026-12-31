@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-esplora-light-install",
+  "type": "added",
+  "scopes": ["deployment", "release", "documentation", "testing"],
+  "summary": "Esplora 可选 Light 模式、本机镜像安装和运行期磁盘保护",
+  "details": [
+    "新增 usdb-explorer esplora install，可按随包配方构建并锁定本机镜像，或拉取已指定摘要的镜像。安装后由运营者单独启动。",
+    "默认沿用 Full，Light 使用独立索引目录。剩余空间达到预留阈值或读取失败时，仅停止该索引并保留数据，恢复后需手动启动。"
+  ],
+  "operator_actions": [
+    "未托管索引的部署无需操作。旧托管实例先执行 esplora down，再以原模式和目录运行 esplora prepare --replace、esplora up 和 esplora check。镜像需有 /bin/sh、stat 和 timeout。使用本机构建时以 esplora install --replace 代替 prepare --replace。切换 Light 请另建目录。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

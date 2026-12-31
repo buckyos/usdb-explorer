@@ -466,6 +466,8 @@ class PublicServicesTests(unittest.TestCase):
         report = subprocess.run([kit / "usdb-explorer", "esplora", "status", "--state-dir", self.root / "optional"],
                                 check=True, text=True, capture_output=True, timeout=10)
         self.assertEqual(json.loads(report.stdout)["status"], "NOT_PREPARED")
+        for asset in ("Dockerfile.electrs", "guard-electrs.sh"):
+            self.assertEqual((kit / "assets" / asset).read_bytes(), (KIT / "assets" / asset).read_bytes())
         with rpc_server(self.rpc) as url:
             for key in ("read_url", "trace_url", "broadcast_url"):
                 self.config["rpc"][key] = url
