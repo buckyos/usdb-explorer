@@ -41,6 +41,21 @@
 升级到受维护镜像、实际 archive 重放、重组恢复、SourceDAO 合约验证、外部钱包发送交易仍需验收。
 主网尚不支持；测试网的宽松模式不会自动适用于主网。
 
+### 已配对站点的常驻服务
+
+Linux 站点完成 `usdb-explorer server pair init` 后，可用两个 systemd 用户单元代管采集和私网读取。已有配对身份时沿用原目录。先停掉同一快照和地址的前台进程，仅允许指定 OOD 来源访问私网端口。预览后核对站点与快照，再用实际 `plan_id` 替换 `PLAN_ID`。
+
+```sh
+usdb-explorer server pair service install
+usdb-explorer server pair service install --apply PLAN_ID
+usdb-explorer server pair service start
+usdb-explorer server pair service status
+```
+
+自定义配对路径用 `server pair --dir /absolute/pair service ...`，非默认站点在两次 `install` 中都加 `--state-dir /absolute/site`。`enable` 启动并设置自启。若提示 `LINGER_REQUIRED`，确认允许**整个用户账户**在退出登录后继续运行用户服务时才执行 `usdb-explorer server pair service enable --enable-linger`。检查 `ready` 和 `persistent`，再从 OOD 验证实际读取。授权仍需邀请和指纹审批。
+
+`stop` 保留自启，`disable` 同时关闭自启。使用新 CLI 更新服务时先 `disable`，再按上述流程重新安装并恢复原启动策略。`uninstall` 和 `uninstall --apply PLAN_ID` 只移除已停用的单元与安装记录，保留配对材料、站点绑定、授权、快照和用户驻留。永久撤回访问先执行 `usdb-explorer server pair revoke GRANT_ID`。详见[配对服务运维](../docs/products/server-pair-service.md)。
+
 ## 1. 安装与初始配置
 
 首次安装或修改配置时，推荐运行 `usdb-explorer setup`：交互设置节点连接、内置/外部 Nginx、

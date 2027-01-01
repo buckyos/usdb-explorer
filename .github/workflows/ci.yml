@@ -39,6 +39,7 @@ jobs:
           python3 tests/test_server_console.py
           python3 tests/test_server_connect.py
           python3 tests/test_server_pair.py
+          python3 tests/test_server_pair_service.py
           python3 tests/test_server_lifecycle.py
           python3 tests/test_preflight_diagnostics.py
           python3 tests/test_ingress_checks.py

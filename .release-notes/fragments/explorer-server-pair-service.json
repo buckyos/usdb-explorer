@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-pair-service",
+  "type": "added",
+  "scopes": ["deployment", "security", "documentation", "testing"],
+  "summary": "支持以 Linux 用户服务常驻运行 Explorer Server 配对采集器和私网读取端",
+  "details": [
+    "新增安装预览、启停、自启、升级和卸载命令，分别报告服务状态、登录驻留、快照时效、站点健康和证书有效期。常驻运行不延长 App 授权。",
+    "采集器独占快照写入，读取端核对站点绑定和快照来源。卸载保留配对身份、授权、审计和站点绑定，不改动原站点。"
+  ],
+  "operator_actions": [
+    "按需启用。先停止同一快照的前台采集和读取进程，使用已有配对目录运行 usdb-explorer server pair service install，核对计划后用 --apply 提交。使用 enable 开启自启，只有接受账户级驻留时才追加 --enable-linger。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

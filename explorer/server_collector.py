@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import fcntl
+import hashlib
 from http.client import HTTPException
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -35,6 +39,12 @@ def observe(root, name):
     if result.returncode not in (0, 1) or len(result.stdout) > 1024 * 1024:
         raise ValueError("Observation unavailable")
     return json.loads(result.stdout)
+
+
+def site_identity(config, identity):
+    """Keep paired access scoped to the reviewed project and chain through site upgrades."""
+    return {"project": config["deployment_id"], "network": config["network"],
+            "chain_id": identity["chain_id"], "genesis": identity["genesis_block_hash"]}
 
 
 def site_info(config, identity, deployment):
@@ -142,13 +152,34 @@ def faucet(root, identity):
             "cooldown": worker["cooldown_seconds"], "claims": claims}
 
 
-def collect(root, tool):
+@contextmanager
+def snapshot_writer(path):
+    """Serialize foreground and managed writers across atomic snapshot replacements."""
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    directory = path.parent.stat()
+    if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+        raise ValueError("Use a private snapshot directory")
+    key = hashlib.sha256(os.fsencode(path.name)).hexdigest()[:24]
+    fd = os.open(path.parent / (".explorer-writer-" + key), os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Snapshot already has a collector. Stop the other writer first.") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def collect(root, tool, *, expected_site=None):
     if not root.exists():
         return model.empty(tool, "unprepared")
     try:
         deployment = public.verify(root)
         config, identity = read_json(root / "config.json"), read_json(root / "identity.json")
         site = site_info(config, identity, deployment)
+        if expected_site is not None and site_identity(config, identity) != expected_site:
+            return model.empty(tool, "changed")
         configured = read_json(root / "compose.json")["services"]
         expected = [s for s in model.SERVICES if s in configured]
         doc = model.empty(tool, "prepared")

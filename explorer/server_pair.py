@@ -77,8 +77,9 @@ def initialize(root, host, port, peer, snapshot, identity):
 class Reader:
     """Each process reopens the same locked grant store for every decision, including revocation."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, validate_sample=None):
         self.root = root
+        self.validate_sample = validate_sample
         check(root.is_dir(), "NOT_INITIALIZED")
         link.private_dir(root)
         self.profile = link.profile(parse(protected(root / "profile.json")))
@@ -100,14 +101,19 @@ class Reader:
         ctx.num_tickets = 0
         return ctx
 
+    def ledger(self):
+        """Check persisted bindings without changing the clock, audit log or grants."""
+        data = parse(protected(self.root / "grants.json", 524288))
+        check(data["binding"] == digest(encode(self.binding))
+              and protected(self.root / "binding.json") == encode(self.binding)
+              and protected(self.root / "profile.json") == encode(self.profile), "INVALID_BINDING", 503)
+        return data
+
     @contextmanager
     def transaction(self):
         link.private_dir(self.root)
         with open_lock(self.root / "grants.lock"):
-            data = parse(protected(self.root / "grants.json", 524288))
-            check(data["binding"] == digest(encode(self.binding))
-                  and protected(self.root / "binding.json") == encode(self.binding)
-                  and protected(self.root / "profile.json") == encode(self.profile), "INVALID_BINDING", 503)
+            data = self.ledger()
             now = int(time.time())
             check(now >= data["clock"], "CLOCK_ROLLBACK", 503)
             data["clock"] = now
@@ -192,6 +198,8 @@ class Reader:
             if row["state"] == "active":
                 try:
                     doc = model.read_snapshot(self.snapshot)
+                    if self.validate_sample:
+                        self.validate_sample(doc)
                     check(0 <= time.time() - doc["captured_at"] <= model.TTL, "SNAPSHOT_STALE", 503)
                 except (OSError, ValueError, TypeError, KeyError, RecursionError):
                     raise Refused("SNAPSHOT_UNAVAILABLE", 503) from None
@@ -291,6 +299,8 @@ def add_parser(commands):
     init.add_argument("--port", type=int, default=28442)
     init.add_argument("--snapshot", type=Path, default=DEFAULT / "server.json")
     actions.add_parser("serve", help="Run the private snapshot reader")
+    from server_pair_service import add_parser as add_service
+    add_service(actions)
     invite = actions.add_parser("invite", help="Issue a single-use invitation valid for ten minutes")
     invite.add_argument("--hours", type=int, default=24, help="Lifetime after approval, 1 to 720 hours")
     actions.add_parser("list", help="Inspect pending and active fingerprints")
@@ -301,10 +311,13 @@ def add_parser(commands):
     actions.add_parser("revoke", help="Revoke an invitation, application or active grant").add_argument("id")
 
 
-def execute(args):
+def execute(args, version):
     try:
         root = args.dir.expanduser().absolute()
         action = args.pair_action
+        if action == "service":
+            from server_pair_service import execute as service
+            return service(root, args, version)
         if action == "init":
             result = initialize(root, args.host, args.port, args.peer, args.snapshot.expanduser().absolute(),
                                 link.principal(args.zone, args.zone_id, args.owner))

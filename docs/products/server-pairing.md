@@ -13,22 +13,23 @@
 
 ## 1. 在站点上准备只读服务
 
-启动持续采集。已有采集器可复用，保持单写入者。采集完成到下次完成的间隔需小于 120 秒。
-
-```sh
-usdb-explorer server collect --interval 60
-```
-
-在第二个终端初始化一次并启动私网读取服务。这里不需要运行本机 Web 控制台 `server serve`。
+先初始化站点身份。已有配对目录时跳过此步，保留原有身份和授权。这里无需运行本机 Web 控制台 `server serve`。
 
 ```sh
 usdb-explorer server pair init \
   --host 192.168.20.10 --peer 192.168.20.20 \
   --zone alice.example.test --zone-id did:bns:alice --owner alice
-usdb-explorer server pair serve
 ```
 
-默认读取 `~/.local/state/usdb-explorer/server.json`。非默认部署给 `collect` 指定 `--state-dir`，并给 `collect` 和 `pair init` 指定同一个 `--snapshot`。自定义授权目录使用 `server pair --dir /private/instance init ...`，后续每个子命令都使用同一目录。初始化拒绝覆盖。重启只运行 `serve`。
+默认读取 `~/.local/state/usdb-explorer/server.json`。非默认快照在初始化时指定 `--snapshot`。自定义授权目录使用 `server pair --dir /private/instance init ...`，后续每个子命令都使用同一目录。初始化拒绝覆盖。
+
+- **长期运行**　按[站点配对服务常驻运行](server-pair-service.md)安装、启动和检查采集器与读取服务。已安装的用户单元可独立于 SSH 会话常驻。非默认部署在 `service install` 中指定 `--state-dir`。
+- **临时联调**　在两个终端分别运行以下命令。若已有采集器可复用，保持单写入者。非默认部署给 `collect` 指定 `--state-dir`，快照路径须与初始化一致。采集完成到下次完成的间隔需小于 120 秒。结束时停止两个前台进程。
+
+```sh
+usdb-explorer server collect --interval 60
+usdb-explorer server pair serve
+```
 
 默认配对目录为 `~/.local/state/usdb-explorer/pair/`，权限 `0700`。仅将其中的 **`profile.json`** 经可信渠道交给构建者。该文件包含站点私网地址、专用 CA 公钥证书和目标身份，仍需按内部信息保管。不要复制整个目录、私钥、邀请、授权记录、快照或 Linux 部署配置。`init` 的标准输出也可作为同一份构建输入。
 

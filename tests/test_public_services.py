@@ -464,6 +464,9 @@ class PublicServicesTests(unittest.TestCase):
         self.assertFalse((kit / "node.env").exists())
         PUBLIC.verify_kit(kit)
         pairing = [kit / "usdb-explorer", "server", "pair", "--dir", self.root / "pair"]
+        service_help = subprocess.check_output([*pairing, "service", "install", "--help"], cwd=self.root)
+        self.assertIn(b"--apply", service_help)
+        self.assertIn(b"--interval", service_help)
         profile = subprocess.check_output([*pairing, "init", "--zone", "alice.example.test", "--zone-id",
                                            "did:bns:alice", "--owner", "alice", "--host", "192.168.20.10",
                                            "--peer", "192.168.20.20"], cwd=self.root)

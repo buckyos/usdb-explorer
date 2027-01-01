@@ -157,7 +157,7 @@ def listener(port, *, snapshot=None, token=None, wizard=None):
 def execute(args, version):
     if args.server_command == "pair":
         import server_pair
-        return server_pair.execute(args)
+        return server_pair.execute(args, version)
     if getattr(args, "maintenance", False):
         from server_lifecycle import execute as maintain
         return maintain(args, version)
@@ -166,7 +166,7 @@ def execute(args, version):
             from server_connect import run_discovery
             return run_discovery(args.config)
         if args.server_command == "collect":
-            from server_collector import collect
+            from server_collector import collect, snapshot_writer
             from usdb_public import safe_directory
             if args.interval != 0 and not 30 <= args.interval <= 86400:
                 raise ValueError("Use --interval 0 or 30 to 86400 seconds")
@@ -174,13 +174,14 @@ def execute(args, version):
             path = args.snapshot.expanduser()
             if path.resolve().is_relative_to(root):
                 raise ValueError("Store the server snapshot outside the deployment directory")
-            while True:
-                doc = collect(root, version)
-                write_snapshot(path, doc)
-                print("Server snapshot updated:", report(doc, "live")["health"], flush=True)
-                if not args.interval:
-                    return 0
-                time.sleep(args.interval)
+            with snapshot_writer(path):
+                while True:
+                    doc = collect(root, version)
+                    write_snapshot(path, doc)
+                    print("Server snapshot updated:", report(doc, "live")["health"], flush=True)
+                    if not args.interval:
+                        return 0
+                    time.sleep(args.interval)
         if not 1 <= args.port <= 65535:
             raise ValueError("Invalid server port")
         demo = args.server_command == "demo"
