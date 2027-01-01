@@ -457,7 +457,9 @@ def nginx_config(config, *, external=False, proxy_token=None):
             listen += "    listen [::]:8443 ssl ipv6only=on;\n"
         redirect = f"server {{\n{http_listen}    server_name {origin.hostname}; return 308 {ingress['explorer_url']}$request_uri; }}\n"
     limits = "limit_req_zone $binary_remote_addr zone=usdb_client:1m rate=12r/s;\n" if ingress.get("client_preview") else ""
-    return f"events {{ worker_connections 512; }}\nhttp {{\nserver_tokens off;\naccess_log off;\n{limits}{redirect}server {{\n{listen}    server_name {origin.hostname};\n{routes}}}\n}}\n"
+    # Local liveness must not follow a public TLS redirect or depend on the upstream.
+    local = 'server { listen 127.0.0.1:8081; location = /healthz { return 200 "ready"; } location / { return 404; } }\n'
+    return f"events {{ worker_connections 512; }}\nhttp {{\nserver_tokens off;\naccess_log off;\n{local}{limits}{redirect}server {{\n{listen}    server_name {origin.hostname};\n{routes}}}\n}}\n"
 
 
 def proxy_port_bindings(ingress, published, target):
@@ -466,6 +468,24 @@ def proxy_port_bindings(ingress, published, target):
     if ingress.get("bind_address_ipv6"):
         ports.append(f"[{ingress['bind_address_ipv6']}]:{published}:{target}")
     return ports
+
+
+def service_probes():
+    """Local checks only. Canonical data, indexing lag and spendability belong to the collector."""
+    def exact(command, expected):
+        # Compose unescapes $$ once. Preserve the command exit status even on a partial response.
+        return ["CMD-SHELL", f'body=$$({command}) && test "$$body" = {expected}']
+
+    curl = 'curl -q --noproxy "*" --max-time 4 --fail --silent --location --max-redirs 0'
+    return {
+        "gateway": ["CMD", "/probe", "gateway"],
+        "faucet": ["CMD", "/probe", "faucet"],
+        "redis": exact("redis-cli -h 127.0.0.1 --raw PING", "PONG"),
+        "backend": exact(f"{curl} --max-filesize 1024 http://127.0.0.1:4000/api/health/readiness", "OK"),
+        "frontend": ["CMD-SHELL", f'page=$$({curl} --max-filesize 2097152 http://127.0.0.1:3000/) && '
+                     'printf "%s" "$$page" | grep -q __NEXT_DATA__'],
+        "proxy": exact(f"{curl} --max-filesize 1024 http://127.0.0.1:8081/healthz", "ready"),
+    }
 
 
 def compose_document(config, identity, lock, root):
@@ -636,4 +656,8 @@ def compose_document(config, identity, lock, root):
             services[name]["networks"].append("rpc")
             services[name].pop("extra_hosts")
             services[name].setdefault("depends_on", {})["rpc-relay"] = {"condition": "service_healthy"}
+    for name, test in service_probes().items():
+        if name in services:
+            services[name]["healthcheck"] = dict(test=test, interval="30s", timeout="6s", retries=3,
+                                                  start_period="120s" if name == "backend" else "30s")
     return document

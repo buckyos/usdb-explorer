@@ -20,7 +20,7 @@ from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "explorer"))
-from public_config import image_lock, nginx_config, proxy_port_bindings, read_json
+from public_config import image_lock, nginx_config, proxy_port_bindings, read_json, service_probes
 import public_checks as CHECK
 import usdb_public as PUBLIC
 from common.public_services import PublicRpcFixture, rpc_server
@@ -229,6 +229,11 @@ class IngressContainers(unittest.TestCase):
                     raise
                 time.sleep(.1)
 
+    def assert_proxy_probe(self, name):
+        command = service_probes()["proxy"][1].replace("$$", "$")
+        self.docker("exec", name, "sh", "-ec", command)
+        self.assertNotIn("8081/tcp", self.docker("port", name))
+
     def test_bundled_http_resolves_private_services_and_preserves_routes(self):
         config = {"ingress": {"mode": "bundled", "exposure": "public", "bind_address": "0.0.0.0",
                               "explorer_url": "http://192.0.2.10:38080"}}
@@ -239,6 +244,7 @@ class IngressContainers(unittest.TestCase):
         port = self.docker("port", name, "8080/tcp").rsplit(":", 1)[1]
         origin = "http://127.0.0.1:" + port
         self.docker("exec", name, "nginx", "-t")
+        self.assert_proxy_probe(name)
         for route, expected in (("/rpc", "/"), ("/network.json", "/network.json"),
                                 ("/api/v2/blocks?test=1", "/api/v2/blocks?test=1"),
                                 ("/api/v2/addresses/?items_count=50", "/api/v2/addresses/?items_count=50"),
@@ -255,6 +261,7 @@ class IngressContainers(unittest.TestCase):
         config = {"ingress": {"mode": "external", "bind_address": self.fixture_ip, "web_port": 3000, "gateway_port": 8080,
                               "explorer_url": "https://explorer.example.com"}}
         path = self.root / "external.conf"
+        self.assertNotIn("listen 127.0.0.1:8081", nginx_config(config, external=True))
         path.write_text("events {}\nhttp { server { listen 8080;\n" + nginx_config(config, external=True) + "} }\n")
         name = self.start("external", ["-p", "127.0.0.1::8080"], path)
         port = self.docker("port", name, "8080/tcp").rsplit(":", 1)[1]
@@ -322,6 +329,7 @@ class IngressContainers(unittest.TestCase):
         self.assertEqual((status, headers["Location"]), (308, "https://localhost:28443/blocks/35"))
         self.docker("exec", name, "nginx", "-t")
         self.docker("exec", name, "nginx", "-s", "reload")
+        self.assert_proxy_probe(name)
         self.assertEqual(self.request("https://127.0.0.1:" + port + "/rpc", method="POST", context=context)[:2], (200, "/"))
 
 

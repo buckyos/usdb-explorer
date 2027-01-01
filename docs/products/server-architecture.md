@@ -79,6 +79,8 @@ usdb-explorer server serve
 - 未准备先用 `usdb-explorer setup`、`prepare` 处理部署。显示过期或缺失时先检查采集进程、目录、时钟与最后更新时间。采集器拒绝覆盖不符合契约的文件。遇到旧格式或损坏文件时，核对原文件后改用新的专用快照路径，同时调整两个命令。诊断报告仅含快照字段，仍应按内部运维资料处理。
 - 撤回仅需停止两条命令并按需移除专用快照。无需更改既有站点、节点或 Esplora 数据。本机阶段不包含服务常驻安装、远程配对、真实公网站点或 OOD 冷安装验收。
 
+[站点观察和接入步骤](server-observations.md)说明管理端如何复用既有快照、区分容器和业务信号，以及站点运营者如何应用探针。
+
 ## 本地验收
 
 - `python3 -B tests/test_server_console.py` 覆盖回环 RPC、临时部署、模拟 Compose、入口失败、来源身份、可选索引、领取字段过滤、快照时效、部署变更和管理 API 隔离。运行时设置 `EXPLORER_CHROMIUM` 指向 Chromium，使用已安装 Playwright 的 Python 可同时执行浏览器验收。设置 `EXPLORER_SCREENSHOTS` 保存概览、降级和手机宽度截图。

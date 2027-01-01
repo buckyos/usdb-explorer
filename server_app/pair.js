@@ -17,6 +17,7 @@ const pairingErrors = {
 };
 
 function clearPrivate() {
+  closeHelp();
   serial++;
   clearTimeout(timer);
   clearTimeout(expireTimer);
@@ -49,6 +50,7 @@ function bindGrant() {
 }
 
 function showPair(title, text, fields = "", action = "重新检查") {
+  closeHelp();
   $("app").hidden = true;
   $("auth").hidden = false;
   $("content").replaceChildren();

@@ -172,3 +172,57 @@ nav .steps{flex-direction:column;align-items:stretch;gap:10px}
   .capability{align-items:start}
   #wizard .row b{overflow-wrap:anywhere;word-break:break-word}
 }
+
+/* Station topology and local field explanations */
+.with-help,.guides,.topology>div{display:flex;align-items:center}
+.info-button{width:30px;height:30px;border:none;padding:0;justify-content:center;color:#687ba1;background:transparent;border-radius:50%}
+.info-button svg{width:16px;height:16px}
+.info-button:hover,.guide{background:#eef2ff;color:var(--accent)}
+.guide{border-color:transparent;font-weight:550}
+.with-help{margin-block:-3px}
+.topology{display:grid;grid-template-columns:1fr auto 1.45fr auto 1fr;align-items:center;gap:16px;padding:20px;border-radius:12px;background:linear-gradient(100deg,#f3f6ff,#f6f8fc);color:#8090bc}
+.topology>div{gap:12px;min-width:0;color:var(--ink);overflow-wrap:anywhere}
+.topology>div>svg{color:var(--accent);height:38px;width:38px;background:#fff;padding:8px;border:1px solid #e0e6fb;box-shadow:0 2px 4px #34488108;border-radius:11px}
+.topology small{display:block;margin-top:3px}
+.guides{gap:12px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:16px}
+.services td:first-child{font-weight:550}
+.services th{height:48px}
+#help{padding:24px 28px;width:min(460px,95vw);max-height:85svh;border:none;border-radius:20px;box-shadow:0 20px 70px #0d193833;color:var(--ink)}
+#help::backdrop{background:#15203e66}
+#help .heading{border-bottom:1px solid var(--edge);padding-bottom:14px}
+#dismiss{font-size:24px;border:none;background:var(--base);height:36px;width:36px;justify-content:center}
+#helpBody h3{font-size:13px;margin:18px 0 5px;color:var(--accent)}
+#helpBody p{line-height:1.8;overflow-wrap:anywhere}
+@media(max-width:1050px){
+  .topology{gap:10px;padding:14px}
+  .topology>div{gap:6px}
+  .services th,.services td{padding-inline:8px}
+}
+@media(max-width:700px){
+  .topology{grid-template-columns:1fr;gap:5px}
+  .topology>svg{margin-left:10px;transform:rotate(90deg)}
+  .topology>div{gap:14px}
+  .guides{gap:8px}
+  .guides button{padding:8px}
+  .services table,.services tbody{display:block}
+  .services tr{display:grid;grid-template-columns:1.2fr 1fr;align-items:center;padding:10px 6px;gap:8px}
+  .services td,.services th{padding:0;height:auto;white-space:normal}
+  .services td:nth-child(even){justify-self:end}
+  .services thead{display:block;background:var(--base)}
+  .services thead tr{display:flex;justify-content:space-between;gap:2px}
+  .services th{font-size:12px}
+  .services th:first-child{display:none}
+  .services .with-help{white-space:nowrap}
+  .services .info-button{width:25px}
+  .services td:nth-child(3):before{content:"探针";margin-right:6px;color:var(--muted);font-size:12px}
+  #help{margin:auto 0 0;width:100%;max-width:none;padding:20px 22px calc(24px + env(safe-area-inset-bottom));border-radius:20px 20px 0 0}
+}
+@media(max-width:1050px){
+  #time{display:block;font-size:12px}
+  .actions{flex-wrap:wrap}
+}
+@media(max-width:650px){
+  #time{order:1;flex-basis:100%;text-align:right}
+  .workspace header:after{display:none}
+  .actions{flex:1;justify-content:flex-end}
+}

@@ -21,7 +21,7 @@ from owner_session import Fault, OwnerSession, VerifyHub, WorkerServer, require,
 ROOT = Path(__file__).resolve().parent
 API = "/api/server/v1/"
 MIME = {"index.html": "text/html; charset=utf-8", "console.css": "text/css", "mark.svg": "image/svg+xml",
-        "rack.svg": "image/svg+xml", "console.js": "text/javascript", "pair.js": "text/javascript"}
+        "rack.svg": "image/svg+xml", "help.js": "text/javascript", "console.js": "text/javascript", "pair.js": "text/javascript"}
 
 
 def remote(profile, path, *, client=None, body=None):

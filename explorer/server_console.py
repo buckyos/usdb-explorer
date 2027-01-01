@@ -13,6 +13,7 @@ from server_snapshot import read_snapshot, report, write_snapshot
 
 ASSETS = Path(__file__).resolve().parent / "console"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/console.css": ("console.css", "text/css"),
+          "/help.js": ("help.js", "text/javascript"),
           "/console.js": ("console.js", "text/javascript"), "/mark.svg": ("mark.svg", "image/svg+xml"),
           "/connect.js": ("connect.js", "text/javascript"), "/rack.svg": ("rack.svg", "image/svg+xml")}
 API = "/api/server/v1/snapshot"

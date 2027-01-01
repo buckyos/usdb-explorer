@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-observation-help",
+  "type": "changed",
+  "scopes": ["explorer", "deployment", "documentation", "testing"],
+  "summary": "Explorer Server 分开显示进程、容器健康检查与业务观察，增加节点接入说明",
+  "details": [
+    "本机控制台和私有 App 复用 v1 快照，显示管理端、站点与上游的连接关系，说明可选来源、旧版站点限制和追踪待样本的含义。",
+    "字段说明支持键盘和触屏，刷新时可以继续阅读。应用提供同机和私网接入步骤，草稿和实际部署仍由站点主机的运营者控制。"
+  ],
+  "operator_actions": [
+    "使用本机页面时重新启动 server serve。私有 App 请沿用原站点 profile 和所有者升级到 0.1.1，保留原读取授权及其到期时间。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

@@ -139,6 +139,8 @@ def exercise(image):
         status = eventually(lambda: (value if (value := request("status")[1]).get("status") == "INSUFFICIENT_FUNDS" else None))
         address = status["address"]
         assert status["enabled"] and len(address) == 42
+        # Process liveness must remain healthy even when the wallet cannot dispense.
+        docker("exec", container, "/probe", "faucet")
         inspection = json.loads(docker("inspect", container))[0]
         assert inspection["Config"]["User"] == "65532:65532"
         fixture.balance = hex(1000 * 10**18)

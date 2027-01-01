@@ -44,12 +44,12 @@ const serviceLabels = {gateway:"Gateway", backend:"Blockscout 后端", frontend:
   redis:"Redis", proxy:"Nginx", faucet:"水龙头", "rpc-host":"RPC Host", "rpc-relay":"RPC Relay"};
 const states = {
   PASSED:["通过","good"], FAILED:["失败","bad"], SKIPPED:["已跳过"], NOT_RUN:["未执行"],
-  passed:["通过","good"], pending_no_transaction_sample:["等待交易样本","warn"], genesis_only:["仅创世块"],
+  passed:["通过","good"], pending_no_transaction_sample:["待交易样本","info"], genesis_only:["仅创世块"],
   running:["运行中","good"], created:["已创建"], exited:["已退出","bad"], restarting:["重启中","warn"],
   paused:["已暂停","warn"], dead:["异常","bad"], removing:["移除中"], missing:["未发现","bad"],
   OK:["通过","good"], TIP_CHANGED:["链头变化","warn"], ESPLORA_WRONG_NETWORK:["网络不符","bad"],
   backfilling:["回填中","warn"], rechecking:["复核中","warn"],
-  healthy:["健康","good"], unhealthy:["不健康","bad"], starting:["启动中","warn"], none:["无探针"],
+  healthy:["健康","good"], unhealthy:["不健康","bad"], starting:["启动中","warn"], none:["未设探针"],
   ready:["就绪","good"], syncing:["同步中","warn"], unavailable:["不可用","bad"],
   INSUFFICIENT_FUNDS:["余额不足","warn"], DAILY_BUDGET_EXHAUSTED:["预算用完","warn"], STARTING:["启动中","warn"],
   queued:["排队中"], pending:["已提交"], confirming:["确认中"], confirmed:["已确认","good"], failed:["失败","bad"],
@@ -63,7 +63,7 @@ const state = value => pill(...(states[value] || ["未观测"]));
 const num = value => value == null ? "—" : value.toLocaleString("zh-CN");
 const time = value => new Date(value * 1000).toLocaleString("zh-CN", {hour12:false});
 const ms = value => value == null ? "—" : num(value) + " ms";
-const enabled = flag => flag ? pill("已配置", "info") : pill("未配置");
+
 const metric = (title, value, note) => `<div><small>${title}</small><strong>${value}</strong><small>${note}</small></div>`;
 const metrics = (...items) => `<section class="metrics">${items.join("")}</section>`;
 const card = (title, body, more = "") => `<section><div class="heading"><h2>${title}</h2>${more}</div>${body}</section>`;
@@ -93,8 +93,7 @@ function alerts(active) {
 
 function dashboard(doc) {
   const {site, overview:o, services, paths} = doc;
-  const observed = services.filter(s=>s.state !== "unknown");
-  const ok = observed.filter(s=>s.state === "running" && ["healthy","none"].includes(s.health));
+  const running = services.filter(s=>s.state === "running");
   const checked = paths.filter(r => r.status !== "SKIPPED");
   const [title, color] = health[current.health];
   const gap = o?.indexed == null ? "未取得可比高度" : o.head === o.indexed ? "与链头同高" :
@@ -102,7 +101,7 @@ function dashboard(doc) {
   return `<section class="hero"><div>${pill(site.network,"info")}<h2 class="${color}">${title}</h2>
     <div class="origin">${siteOrigin(site)}</div>${link("system","查看系统诊断")}</div></section>` +
     metrics(metric("USDB 链头",num(o?.head),"Gateway 概览"), metric("索引高度",num(o?.indexed),gap),
-      metric("运行服务",observed.length ? `${ok.length} / ${observed.length}` : "—","运行正常 / 已观测"),
+      metric("运行服务",services.some(s=>s.state !== "unknown") ? `${running.length} / ${services.length}` : "—","确认运行 / 预期服务"),
       metric("入口检查",checked.length ? `${checked.filter(r=>r.status==="PASSED").length} / ${checked.length}` : "—","通过 / 已检查")) +
     pair(card("核心服务", list(services.slice(0,5).map(s=>[serviceLabels[s.name],
       state(s.state === "running" && !["healthy","none"].includes(s.health) ? s.health : s.state)])),link("data","全部服务")),
@@ -117,25 +116,78 @@ function onboarding() {
   return card("接入节点",hint(text),demo ? '<button id="tryWizard" class="primary">体验接入向导</button>' : "");
 }
 
-function connections({site, upstream:u, overview:o}) {
-  const f = site.features;
-  return onboarding() + pair(card("USDB 上游",list([["接入方式",site.rpc==="local-node" ? "同机节点" : "外部节点"],
-    ["链 ID",site.chain_id],["上游预检",state(u?.status)],...(u?.error ? [["错误类别",u.error]] : []),["预检耗时",ms(u?.duration_ms)],
-    ["检查点",num(u?.checkpoint)],["历史状态",state(u?.historical)],["交易追踪",state(u?.trace)]]) +
-    hint("检查点来自上游预检。链头与索引高度来自另一次 Gateway 采样。")),
-    card("Bitcoin 与双链数据",list([["Bitcoin Core",enabled(f.bitcoin)],["USDB Indexer",enabled(f.indexer)],
-      ["Indexer 状态",f.indexer ? state(o?.indexer) : "—"],["BTC 索引高度",num(o?.btc_height)],
-      ["BTC 稳定高度",num(o?.btc_stable)],["余额历史 BH",enabled(f.bh)]]) +
-      hint("已配置表示存在接入信息。BTC 高度来自 USDB Indexer，未直接查询 Core 或 BH。")));
+function topology(site) {
+  const step = (key, title, note) => `<div>${icon(key)}<div><strong>${title}</strong><small>${note}</small></div></div>`;
+  const path = `<div class="topology">${step("overview",paired ? "OOD 管理端" : demo ? "演示控制台" : "本机控制台","只读快照")}
+    ${icon("arrow")}${step("site","Explorer 站点",esc(site.origin))}
+    ${icon("arrow")}${step("node","USDB 节点",site.rpc === "local-node" ? "与站点同机" : "外部 RPC")}</div>`;
+  return card(fieldLabel("连接关系","node.mode"),path +
+    `<div class="guides">在站点主机上更换来源${helpButton("guide.local","同机接入")}${helpButton("guide.private","私网接入")}</div>`,
+    demo ? '<button id="tryWizard" class="primary">体验接入向导</button>' : "");
 }
 
-function dataPage({site, services, overview:o, esplora:e}) {
-  return card("容器观察",table(["服务","进程状态","健康探针"],services.map(s=>[serviceLabels[s.name],state(s.state),state(s.health)])) +
-    hint("运行中的容器仍需结合入口与规范链检查判断可用性。")) +
-    pair(card("Blockscout 索引",list([["USDB 链头",num(o?.head)],["可查询高度",num(o?.indexed)],
-      ["区块哈希",({equal:"同高一致", mismatch:"同高不一致",different_heights:"高度不同，未比较"})[o?.match] || "—"]])),
-    card("扩展能力",list([["双链关联",site.features.anchors ? state(o?.anchors) : enabled(false)],
-      ["关联覆盖至 USDB 高度",num(o?.through)],["Esplora 来源",site.features.esplora ? state(e?.status) : enabled(false)],
+const optionalSource = active => active ? pill("已设来源","info") : pill("本站未接入 · 可选");
+function connections({site, upstream:u, overview:o}) {
+  const f = site.features;
+  const legacy = /^v?0\.2\.15$/.test(site.release) && !f.bitcoin && !f.bh;
+  return topology(site) + pair(card("USDB 上游",list([
+    ["链 ID",site.chain_id],[fieldLabel("上游预检","upstream.status"),state(u?.status)],
+    ...(u?.error ? [["错误类别",u.error]] : []),["预检耗时",ms(u?.duration_ms)],
+    [fieldLabel("检查点","upstream.checkpoint"),num(u?.checkpoint)],
+    [fieldLabel("历史状态","upstream.history"),u?.historical === "passed" ? pill("样本通过","good") : state(u?.historical)],
+    [fieldLabel("交易追踪","upstream.trace"),state(u?.trace)]]) +
+    hint(u?.trace === "pending_no_transaction_sample" ? "本次未找到已打包交易。等待交易打包后，再核验回执与追踪执行。" :
+      "预检只验证本次样本。检查点与概览链头分别取样。")),
+    card("Bitcoin 与双链数据",list([
+      [fieldLabel("USDB Indexer","node.indexer"),optionalSource(f.indexer)],
+      ["Indexer 状态",f.indexer ? state(o?.indexer) : "—"],["BTC 索引高度",num(o?.btc_height)],
+      ["BTC 稳定高度",num(o?.btc_stable)],[fieldLabel("Bitcoin Core","node.bitcoin"),optionalSource(f.bitcoin)],
+      [fieldLabel("余额历史 BH","node.bh"),optionalSource(f.bh)]]) +
+      hint("BTC 高度来自 Indexer。" + (legacy ? "站点 0.2.15 尚不支持直连 Core 和 BH。需要这两项能力时，请先升级站点。" :
+        "Core 和 BH 仅显示站点是否设置了来源，本次未单独检测。"))));
+}
+
+function business(doc,s) {
+  if (s.state !== "running") return pill("暂无观察");
+  const o = doc.overview;
+  switch (s.name) {
+    case "gateway": return o ? pill("概览身份通过","good") : pill("未取得概览","warn");
+    case "backend": {
+      if (o?.indexed == null) return pill("未取得高度","warn");
+      if (o.match === "mismatch") return pill("同高哈希不符","bad");
+      const gap = o.head - o.indexed;
+      if (!gap) return o.match === "equal" ? pill("同高一致","good") : pill("哈希未比较");
+      return pill(`${gap>0 ? "落后" : "高于链头"} ${num(Math.abs(gap))} 块`,Math.abs(gap)>1 ? "warn" : "");
+    }
+    case "proxy": {
+      const visitor = doc.paths.find(p=>p.name==="configured");
+      return visitor?.status === "PASSED" ? pill("入口通过","good") :
+        visitor?.status === "FAILED" ? pill("入口失败","bad") : pill("入口未检查");
+    }
+    case "faucet": return doc.faucet?.status === "ready" && doc.faucet.balance == null ?
+      pill("余额未取得","warn") : state(doc.faucet?.status);
+    default: return pill("未单独检查");
+  }
+}
+
+function serviceTable(doc) {
+  const rows = doc.services;
+  const covered = rows.filter(s=>["healthy","unhealthy","starting"].includes(s.health)).length;
+  const tests = rows.map(s=>[serviceLabels[s.name],state(s.state),
+    s.health === "none" && s.state !== "running" ? state("unknown") : state(s.health),business(doc,s)]);
+  return card("容器与业务",`<div class="services">` +
+    table(["服务",fieldLabel("进程状态","service.process"),fieldLabel("容器健康检查","service.health"),
+      fieldLabel("业务观察","service.business")],tests) + "</div>" +
+    hint("业务结果来自站点采样，可能涉及多个服务。未设探针的容器仍可正常提供服务。"),
+    rows.length ? pill(`探针覆盖 ${covered} / ${rows.length}`,"info") : "");
+}
+
+function dataPage(doc) {
+  const {site, overview:o, esplora:e} = doc;
+  return serviceTable(doc) + pair(card("Blockscout 索引",list([["USDB 链头",num(o?.head)],["可查询高度",num(o?.indexed)],
+      [fieldLabel("区块哈希","data.match"),({equal:"同高一致", mismatch:"同高不一致",different_heights:"高度不同，未比较"})[o?.match] || "—"]])),
+    card("扩展能力",list([[fieldLabel("双链关联","data.anchors"),site.features.anchors ? state(o?.anchors) : pill("未启用 · 可选")],
+      ["关联覆盖至 USDB 高度",num(o?.through)],[fieldLabel("Esplora 来源","data.esplora"),site.features.esplora ? state(e?.status) : optionalSource(false)],
       ["Esplora BTC 高度",num(e?.height)]]) +
       hint("Esplora 检查核对来源的网络和链头一致性。与 Core 的同步情况需在托管实例单独验证。")));
 }
@@ -143,7 +195,7 @@ function dataPage({site, services, overview:o, esplora:e}) {
 function website({site, paths}) {
   return card("访客入口",list([["站点地址",siteOrigin(site)],["传输协议",site.origin.startsWith("https:") ? "HTTPS" : "HTTP"],
     ["反向代理",site.proxy==="bundled" ? "内置 Nginx" : "外部代理"],["暴露策略",site.exposure==="public" ? "公开" : "私有"],
-    ["新版预览",enabled(site.features.preview)]])) +
+    ["新版预览",site.features.preview ? pill("已启用","info") : pill("未启用")]])) +
     card("路径可达性",table(["访问路径","结果","检查耗时"],paths.map(p=>[route(p.name),state(p.status),ms(p.duration_ms)])) +
       hint("检查从部署主机发起。公网 DNS、端口映射和证书续期请分别验收。"),link("rpc","分项结果"));
 }
@@ -192,6 +244,7 @@ function render() {
   const doc = current.snapshot;
   $("time").textContent = "采集于 " + time(doc.captured_at);
   const focused = document.activeElement.id;
+  const topic = document.activeElement.dataset.help;
   const expanded = document.querySelector(".notice[open]")?.dataset.page === key;
   const view = doc.site || key === "system" ? views[key](doc) : key === "node" ? onboarding() :
     card(health[current.health][0],hint("本次没有可展示的站点观察。") + link("system","查看部署与诊断"));
@@ -204,6 +257,7 @@ function render() {
     details.dataset.page = key;
     details.open = expanded;
   }
+  if (topic) document.querySelector(`button[data-help="${topic}"]`)?.focus({preventScroll:true});
   if (focused === "download") $("download")?.focus({preventScroll:true});
   $("download")?.addEventListener("click",()=>{
     const a = document.createElement("a");
@@ -215,6 +269,7 @@ function render() {
 }
 
 function login(message = "") {
+  closeHelp();
   closeWizard();
   generation++;
   token = "";
@@ -256,6 +311,7 @@ async function refresh() {
   } catch {
     if (request !== generation) return;
     if (connecting || !$("auth").hidden) return login("无法连接本机管理服务，请检查后重试。");
+    closeHelp();
     current = null;
     $("time").textContent = "";
     render();
@@ -275,6 +331,7 @@ $("shield").innerHTML = icon("shield");
 $("refresh").innerHTML = icon("refresh") + "刷新";
 $("demo").hidden = !demo;
 $("logout").hidden = demo;
+bindHelp();
 if (paired) startPairing();
 else {
   $("login").onsubmit = event => {

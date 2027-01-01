@@ -2,7 +2,7 @@
 
 [产品边界](explorer-server.md) · [管理服务架构](server-architecture.md) · [接口](server-api.md) · [开发计划](roadmap.md)
 
-`usdbexplorerserver` 是面向站点运营者的独立私有 App。一个包固定一个站点、一个 Zone 和一位 BNS 所有者。当前版本 `0.1.0` 可以查看七个管理页面、导出已脱敏的诊断报告和撤销自己的读取授权。网站、Gateway、索引、节点和维护命令仍在原主机运行。无需安装个人 Explorer、USDBNode 或 Wallet。
+`usdbexplorerserver` 是面向站点运营者的独立私有 App。一个包固定一个站点、一个 Zone 和一位 BNS 所有者。当前版本 `0.1.1` 可以查看七个管理页面、导出已脱敏的诊断报告和撤销自己的读取授权。网站、Gateway、索引、节点和维护命令仍在原主机运行。无需安装个人 Explorer、USDBNode 或 Wallet。
 
 ## 准备
 
@@ -45,8 +45,8 @@ python3 -B deploy/buckyos-server/stage.py --profile "$PROFILE" dist/server-revie
   cd dist/server-review || exit 1
   buckyos pikg build ./dapp_meta &&
   buckyos pikg pack ./dapp_dist &&
-  buckyos pikg info ./dapp_dist/usdbexplorerserver-0.1.0.pikg &&
-  node "$TOOL" check ./dapp_dist/usdbexplorerserver-0.1.0.pikg --config delivery.json
+  buckyos pikg info ./dapp_dist/usdbexplorerserver-0.1.1.pikg &&
+  node "$TOOL" check ./dapp_dist/usdbexplorerserver-0.1.1.pikg --config delivery.json
 )
 ```
 
@@ -101,3 +101,11 @@ usdb-explorer server pair audit
 **复测注意事项**　该主机未启用用户会话驻留。以 `systemd-run --user` 启动后，最后一条 SSH 会话退出会连带停掉临时单元。短期联调保持会话，完成后核对授权、停止本次单元并确认端口关闭。再次测试同一包时，使用原专用目录、同一快照路径和身份启动两个服务，重新发出邀请，不要重新初始化 CA。
 
 **尚未实测**　持其他真实账号或跨产品会话访问的拒绝结果、断网恢复、长时间自然到期、卸载及重装留存。非所有者和目标实例不匹配的拒绝已有本地回归。M6.2c 另行验收 OOD 原生托管和自定义域名。
+
+### 2027-01-01 私有 App 升级至 0.1.1
+
+在原 OOD 上沿用同一份站点 profile，私有未签名包由 0.1.0 升至 0.1.1。临时交付脚本使用所有者的终端登录和独立写入确认。网关登记的 SHA-256 为 `f0954240ec0206101afb4cb41aa75016af2e1c2b8066087167ca9f1bc1a07290`，运行容器中 13 个脚本与静态文件的摘要均与候选包输入一致。未新增权限。
+
+- 通过真实 Desktop 打开七页。确认原读取授权编号、证书指纹及到期时间不变。打开交易追踪说明，跨三轮自动刷新并收到更新的快照，关闭后恢复原按钮焦点，重新打开应用后仍可读取。
+- 最后一次验收样本的 USDB 链头与索引同为 488893，同高哈希相符。站点运行 9 项服务，原有 3 条容器探针。主机 LAN 和公布入口均通过。普通交付会话和 Desktop 会话已注销，隔离浏览器已关闭，临时会话目录已移除。
+- [节点连接、探针覆盖与接入步骤](server-observations.md)沿用现有快照和权限。未切换节点或升级访客站点。候选域名仅用于[离线演练](server-visitor-preview.md)。

@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-site-container-probes",
+  "type": "added",
+  "scopes": ["deployment", "gateway", "testing", "documentation"],
+  "summary": "为 Gateway、水龙头、Redis、Blockscout 前后端和内置 Nginx 增加容器健康检查",
+  "details": [
+    "仅对部署中存在的服务设置检查。Gateway 校验上游网络身份，水龙头探针只检查服务响应，余额和领取预算仍单独显示。内置 Nginx 使用容器回环端口，不增加对外监听。",
+    "Docker 报告健康状态，站点安装和升级的等待阶段会检查就绪结果。等待失败后需先核对容器、数据库迁移和站点检查，再决定如何恢复。"
+  ],
+  "operator_actions": [
+    "需启用新检查时，在维护窗口使用配套站点工具包和镜像重新准备并启动站点，随后运行 status 和 check。仅升级管理 App 不会重建站点容器。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

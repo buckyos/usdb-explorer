@@ -68,7 +68,7 @@ flowchart TD
 | 责任方 | 近期决策或工作 | 关闭依据 |
 |---|---|---|
 | Node / 部署工具 | 确认归档、tracing、txindex、历史块保留及服务授权，解开旧 Ord 对资源阶段的影响 | 无站点、无 Ord 冷启动持续同步；消费者断开时仍能独立运维 |
-| ExplorerServer | M6.1 与 M6.2a 待真实节点和站点维护验收，M6.2b [站点与 OOD 配对](server-pairing.md#验收记录)及 [Linux 常驻服务](server-pair-service.md#2027-01-01-常驻服务实机验收)主流程实测通过，待验证最后一次退出登录与整机重启。M6.2c 跟踪原生托管与域名。Esplora 实测单独跟踪 | [运维验收](esplora.md)与[里程碑](roadmap.md)中的实测记录 |
+| ExplorerServer | M6.1 与 M6.2a 待真实节点和站点维护验收，M6.2b [站点与 OOD 配对](server-pairing.md#验收记录)及 [Linux 常驻服务](server-pair-service.md#2027-01-01-常驻服务实机验收)主流程实测通过，待验证最后一次退出登录与整机重启。[状态说明与接入](server-observations.md)已验证管理端升级、同机草稿和隔离探针。[域名演练](server-visitor-preview.md)已通过离线测试，公网与原生托管待验。Esplora 实测单独跟踪 | [运维验收](esplora.md)与[里程碑](roadmap.md)中的实测记录 |
 | Explorer | 新旧站点共存，个人 App 通用分发 | 无本机节点也能访问，两种入口故障提示一致 |
 | Wallet / 协议 | W0 冻结证据和签名边界，W1 只读原型 | 不依赖生产授权的测试向量与回归结果 |
 

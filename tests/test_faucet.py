@@ -67,8 +67,39 @@ class FaucetDeploymentTests(unittest.TestCase):
         self.assertIn("X-Forwarded-For $remote_addr", nginx)
         self.assertNotIn("$http_x_forwarded_for", nginx)
         self.assertTrue((self.state / "build/gateway/cmd/faucet/main.go").is_file())
+        self.assertTrue((self.state / "build/gateway/cmd/probe/main.go").is_file())
         self.assertTrue((self.state / "build/gateway/go.sum").is_file())
         PUBLIC.verify(self.state)
+
+    def test_bundled_containers_have_local_health_checks(self):
+        services = self.enable()["services"]
+        self.assertEqual(len(services), 9)
+        self.assertTrue(all(s["healthcheck"]["test"] for s in services.values()))
+        for name in ("gateway", "faucet"):
+            self.assertEqual(services[name]["healthcheck"]["test"], ["CMD", "/probe", name])
+        for name, expected in (("frontend", "__NEXT_DATA__"), ("backend", "/api/health/readiness"),
+                               ("proxy", "127.0.0.1:8081/healthz"), ("redis", "PONG")):
+            kind, command = services[name]["healthcheck"]["test"]
+            self.assertEqual(kind, "CMD-SHELL")
+            self.assertIn(expected, command)
+            self.assertIn("127.0.0.1", command)
+            self.assertNotIn("$", command.replace("$$", ""))
+        self.assertNotIn("8081", str(services["proxy"]["ports"]))
+        self.assertIn("listen 127.0.0.1:8081;", (self.state / "nginx.conf").read_text())
+        self.assertIn("COPY --from=build /probe /probe", (PUBLIC.KIT / "assets/Dockerfile.gateway").read_text())
+
+    def test_shell_probes_reject_partial_responses_and_unexpected_pages(self):
+        for name, body in (("redis", "PONG"), ("backend", "OK"), ("frontend", "__NEXT_DATA__"), ("proxy", "ready")):
+            program = "redis-cli" if name == "redis" else "curl"
+            executable = self.root / program
+            executable.write_text('#!/bin/sh\nprintf "%s" "$BODY"\nexit "$STATUS"\n')
+            executable.chmod(0o700)
+            command = CONFIG.service_probes()[name][1].replace("$$", "$")
+            for response, status, expected in ((body, 0, True), ("login", 0, False), (body, 18, False)):
+                with self.subTest(service=name, body=response, exit=status):
+                    result = subprocess.run(["sh", "-c", command],
+                        env={"PATH": str(self.root) + os.pathsep + os.defpath, "BODY": response, "STATUS": str(status)})
+                    self.assertEqual(result.returncode == 0, expected)
 
     def test_reprepare_preserves_volume_identity_and_proxy_token(self):
         before = self.enable()

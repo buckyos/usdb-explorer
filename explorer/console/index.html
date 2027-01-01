@@ -7,6 +7,7 @@
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/console.css">
   <script src="/connect.js" defer></script>
+  <script src="/help.js" defer></script>
   <script src="/console.js" defer></script>
 </head>
 <body>
@@ -46,5 +47,9 @@
     </div>
   </div>
   <noscript>请启用 JavaScript 查看控制台。</noscript>
+  <dialog id="help" aria-labelledby="helpTitle">
+    <div class="heading"><h2 id="helpTitle"></h2><button type="button" id="dismiss" aria-label="关闭说明" autofocus>×</button></div>
+    <div id="helpBody"></div>
+  </dialog>
 </body>
 </html>

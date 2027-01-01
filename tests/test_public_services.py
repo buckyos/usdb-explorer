@@ -53,6 +53,7 @@ class PublicServicesTests(unittest.TestCase):
         self.assertNotIn("ANCHOR_DB", doc["services"]["gateway"]["environment"])
         self.assertNotIn("anchor-data", doc["volumes"])
         self.assertEqual(set(doc["services"]), {"postgres", "redis", "frontend", "backend", "gateway"})
+        self.assertTrue(all("healthcheck" in item for item in doc["services"].values()))
         self.assertTrue(doc["networks"]["database"]["internal"])
         self.assertFalse(any(n.get("external") for n in doc["networks"].values()))
         self.assertEqual(doc["services"]["frontend"]["ports"], ["127.0.0.1:28080:3000"])
@@ -478,7 +479,7 @@ class PublicServicesTests(unittest.TestCase):
         self.assertEqual(json.loads(snapshot.read_text())["tool"], "0.1.0")
         subprocess.run([kit / "usdb-explorer", "server", "connect", "--help"],
                        check=True, capture_output=True, timeout=10)
-        for asset in ("index.html", "console.js", "connect.js", "console.css", "mark.svg", "rack.svg"):
+        for asset in ("index.html", "console.js", "help.js", "connect.js", "console.css", "mark.svg", "rack.svg"):
             self.assertEqual((kit / "console" / asset).read_bytes(), (KIT / "console" / asset).read_bytes())
         report = subprocess.run([kit / "usdb-explorer", "esplora", "status", "--state-dir", self.root / "optional"],
                                 check=True, text=True, capture_output=True, timeout=10)

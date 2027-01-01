@@ -249,6 +249,23 @@ class BrowserTests(Isolated):
                                     ("rpc","规范链"), ("faucet","已确认"), ("system","导出诊断")):
                     page.locator(f'nav a[href="#{route}"]').click()
                     expect(page.locator("main")).to_contain_text(text)
+                    if route == "node":
+                        expect(page.locator(".topology")).to_contain_text("与站点同机")
+                        expect(page.locator("main")).to_contain_text("已设来源")
+                        self.shot(page,"node")
+                        button = page.locator('[data-help="upstream.trace"]')
+                        button.press("Enter")
+                        expect(page.locator("#help")).to_contain_text("callTracer")
+                        page.evaluate("render()")
+                        page.keyboard.press("Escape")
+                        expect(button).to_be_focused()
+                        page.locator('[data-help="guide.private"]').click()
+                        expect(page.locator("#help")).to_contain_text("server connect")
+                        page.click("#dismiss")
+                    if route == "data":
+                        expect(page.locator("main")).to_contain_text("探针覆盖 1 / 7")
+                        expect(page.locator(".services")).to_contain_text("未单独检查")
+                        self.shot(page,"services")
                 expect(page.locator("main")).to_contain_text("usdb-explorer server upgrade")
                 self.shot(page,"maintenance")
                 page.locator('nav a[href="#overview"]').click()
@@ -257,6 +274,10 @@ class BrowserTests(Isolated):
                 self.shot(page,"degraded")
                 page.locator(".notice summary").click()
                 expect(page.locator(".notice")).to_contain_text("水龙头状态")
+                page.locator('nav a[href="#data"]').click()
+                row = page.locator("tr").filter(has_text="Blockscout 后端")
+                for text in ("重启中","不健康","暂无观察"):
+                    expect(row).to_contain_text(text)
                 page.locator('nav a[href="#rpc"]').click()
                 expect(page.locator("main")).to_contain_text("RPC_HTTP")
                 page.locator('nav a[href="#overview"]').click()
@@ -271,6 +292,12 @@ class BrowserTests(Isolated):
                 for route in ("overview","node","data","site","rpc","faucet","system"):
                     page.locator(f'nav a[href="#{route}"]').click()
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"),route)
+                    if route == "data":
+                        self.assertTrue(page.locator(".services .scroll").evaluate("el=>el.scrollWidth <= el.clientWidth"))
+                        page.locator('[data-help="service.health"]').click()
+                        expect(page.locator("#help")).to_contain_text("Docker")
+                        self.shot(page,"help-mobile")
+                        page.click("#dismiss")
             with console(self.path,TOKEN) as url:
                 page.goto(url)
                 expect(page.locator("#secret")).to_be_visible()
@@ -280,10 +307,20 @@ class BrowserTests(Isolated):
                 page.fill("#secret", TOKEN)
                 page.click("#login button")
                 expect(page.locator("main")).to_contain_text("无法读取快照")
-                model.write_snapshot(self.path,sample("healthy"))
+                old = sample("healthy")
+                old["site"].update(release="0.2.15",rpc="external")
+                old["site"]["features"].update(bitcoin=False,bh=False)
+                old["upstream"]["trace"] = "pending_no_transaction_sample"
+                model.write_snapshot(self.path, old)
                 page.click("#refresh")
                 expect(page.locator(".hero")).to_contain_text("站点运行正常")
                 expect(page.locator("#demo")).to_be_hidden()
+                page.locator('nav a[href="#node"]').click()
+                for text in ("0.2.15 尚不支持","本站未接入 · 可选","待交易样本","外部 RPC"):
+                    expect(page.locator("main")).to_contain_text(text)
+                page.locator('[data-help="node.bh"]').click()
+                page.evaluate("location.hash = 'system'")
+                expect(page.locator("#help")).to_be_hidden()
                 page.locator('nav a[href="#system"]').click()
                 with page.expect_download() as download:
                     page.click("#download")

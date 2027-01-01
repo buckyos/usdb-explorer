@@ -42,7 +42,7 @@ def stage(output, profile, *, require_signed=False):
         (ROOT / "server_app", ("main.py",), script),
         (ROOT / "worker", ("owner_session.py",), script),
         (KIT, ("server_link.py", "server_snapshot.py", "endpoint.py"), script),
-        (KIT / "console", ("mark.svg", "rack.svg", "console.js"), web),
+        (KIT / "console", ("mark.svg", "rack.svg", "help.js", "console.js"), web),
         (ROOT / "server_app", ("pair.js",), web),
     ):
         for name in names:

@@ -4,6 +4,7 @@ WORKDIR /src
 COPY gateway/ ./
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /gateway . \
     && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /faucet ./cmd/faucet \
+    && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /probe ./cmd/probe \
     && mkdir /data
 RUN mkdir /licenses \
     && cp /usr/local/go/LICENSE /licenses/LICENSE.go \
@@ -22,6 +23,7 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /gateway /gateway
 COPY --from=build /faucet /faucet
+COPY --from=build /probe /probe
 COPY --from=build /licenses /licenses
 COPY --from=build --chown=65532:65532 /data /data
 USER 65532:65532
