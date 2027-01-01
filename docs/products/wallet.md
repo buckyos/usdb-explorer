@@ -1,4 +1,6 @@
-# USDBWallet 产品设计与独立计划
+# USDB Wallet 产品设计与独立计划
+
+<img src="usdb-wallet.svg" width="56" height="56" alt="USDB Wallet">
 
 [四产品边界](README.md) · [里程碑](roadmap.md)
 

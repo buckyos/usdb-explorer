@@ -1,6 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <defs><linearGradient id="blue" x2="1" y2="1"><stop stop-color="#6f82ff"/><stop offset="1" stop-color="#3747c1"/></linearGradient></defs>
-  <rect width="48" height="48" rx="14" fill="url(#blue)"/>
-  <path d="M10 12h8v16l3 3h6l3-3V16l8-5v20l-7 7H17l-7-7z" fill="white"/>
-  <path d="M22 11h5v5h-5zm0 9h5v5h-5z" fill="#a0f6ec"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 56 56" role="img">
+  <title>USDB ExplorerServer</title>
+  <defs>
+    <linearGradient id="bg-explorerserver" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop stop-color="#16718A"/>
+      <stop offset="1" stop-color="#0C5F77"/>
+    </linearGradient>
+  </defs>
+  <rect width="56" height="56" rx="15.68" fill="url(#bg-explorerserver)"/>
+  <g fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="26.4" cy="26.4" r="14.3" stroke-width="2.3"/>
+    <path d="M36.65 36.65 43.6 43.6" stroke-width="2.85"/>
+    <path d="M19.4 20v10.6l2.4 2.4H31l2.4-2.4V20" stroke-width="2.15"/>
+    <path d="M23.15 24.45h3.15M23.15 28.65h3.15" stroke-width="1.7"/>
+    <g fill="white" stroke="none">
+      <circle cx="29.95" cy="24.45" r="1.05"/>
+      <circle cx="29.95" cy="28.65" r="1.05"/>
+    </g>
+  </g>
 </svg>

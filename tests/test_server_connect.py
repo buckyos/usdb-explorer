@@ -62,6 +62,28 @@ class Setup(unittest.TestCase):
 
 
 class DiscoveryTests(Setup):
+    def test_split_trace_must_serve_matching_historical_balances(self):
+        trace = PublicRpcFixture(self.identity)
+        with rpc_server(trace) as url:
+            self.source["rpc"]["trace_url"] = url
+            for balance, code in ((RpcFixtureError("forbidden private detail"), "RPC_AUTH"),
+                                  ("0x1", "RPC_INVALID_RESPONSE"), (None, "RPC_INVALID_RESPONSE")):
+                with self.subTest(balance=balance):
+                    trace.failures["eth_getBalance"] = balance
+                    report = self.report()
+                    self.assertEqual(report["status"], "blocked")
+                    self.assertEqual(report["checks"]["history"], {"status": "failed", "code": code})
+                    self.assertNotIn("private detail", json.dumps(report))
+            trace.failures.clear()
+            trace.calls.clear()
+            self.assertEqual(self.report()["status"], "ready")
+            self.assertEqual([p for m, p in trace.calls if m == "eth_getBalance"], [["0x" + "11"*20, "0xa"]])
+            self.assertNotIn("eth_call", dict(trace.calls))
+
+    def test_shared_trace_reuses_read_balance(self):
+        self.assertEqual(self.report()["status"], "ready")
+        self.assertEqual(sum(m == "eth_getBalance" for m, _ in self.chain.calls), 1)
+
     def test_full_contract_cli(self):
         env = dict(os.environ, HTTP_PROXY="http://invalid.invalid:1234",http_proxy="http://invalid.invalid:1234",
                    NO_PROXY="",no_proxy="")

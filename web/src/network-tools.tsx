@@ -106,7 +106,7 @@ export function NetworkPicker({id, view, saved, select}: PickerProps) {
       <small>公开分享站点 · {directory?.publicBase ?? "未配置"}</small>
       <div className="about-client">
         <b>{app ? "BuckyOS App" : "公开网站"} · USDB Explorer {version}</b>
-        <small>链上数据只读。节点管理请使用 USDBNode。</small>
+        <small>链上数据只读。节点管理请使用 USDB Node。</small>
       </div>
     </dialog>
   </>

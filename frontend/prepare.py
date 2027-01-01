@@ -121,7 +121,7 @@ def prepare(archive, destination):
     # Refresh browser caches once when replacing the upstream default icons.
     for filename in ("favicon-16x16.png", "favicon-32x32.png", "favicon-48x48.png", "favicon.ico",
                      "apple-touch-icon-180x180.png", "android-chrome-192x192.png"):
-        replace_once(destination, "pages/_document.tsx", f'/assets/favicon/{filename}"', f'/assets/favicon/{filename}?v=usdb-1"')
+        replace_once(destination, "pages/_document.tsx", f'/assets/favicon/{filename}"', f'/assets/favicon/{filename}?v=usdb-explorer-2"')
     shutil.copytree(ROOT / "overlay", destination, dirs_exist_ok=True)
 
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Explorer Server owner login, pair/revoke and packaged read-only acceptance without an OOD."""
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import ipaddress
@@ -54,6 +55,9 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(json.loads((folder/"delivery.json").read_bytes())["grant"], [])
         app = json.loads((folder/"dapp_meta/app.json").read_bytes())
         self.assertEqual(app["did"], PRINCIPAL["app_did"])
+        mime, data = app["presentation"]["links"]["app_icon_url"].split(",", 1)
+        self.assertEqual(mime, "data:image/svg+xml;base64")
+        self.assertEqual(b64decode(data, validate=True), (script/"web/mark.svg").read_bytes())
         self.assertFalse(app["service_config_tips"]["service_endpoints"]["www"]["expose"]["allow_guest"])
         self.assertNotIn("server serve",(script/"web/index.html").read_text())
         self.assertNotIn("connect.js",(script/"web/index.html").read_text())

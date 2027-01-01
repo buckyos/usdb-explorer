@@ -63,6 +63,13 @@ class PreflightDiagnosticsTests(unittest.TestCase):
             if method in CHECK.STATE_METHODS:
                 self.assertIn("block 35 (0x23)", str(caught.exception))
 
+    def test_trace_balance_denial_identifies_route_and_block_without_exposing_url(self):
+        self.errors[(self.config["rpc"]["trace_url"], "eth_getBalance")] = {
+            "code": -32000, "message": "unauthorized " + SECRET}
+        with self.assertRaises(CHECK.RpcFailure) as caught:
+            self.run_preflight()
+        self.assert_diagnostic(caught.exception, "RPC_AUTH", "trace_url", "eth_getBalance", "block 35 (0x23)")
+
     def test_missing_trace_methods_are_distinct_from_missing_history(self):
         for method in sorted(CHECK.TRACE_METHODS):
             self.errors = {(self.config["rpc"]["trace_url"], method):

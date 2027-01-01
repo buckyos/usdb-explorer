@@ -7,7 +7,7 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/index.html web/tsconfig.json web/vite.config.ts ./
 COPY web/src ./src
-COPY frontend/overlay/public/assets/usdb/logo.png /client/frontend/overlay/public/assets/usdb/logo.png
+COPY frontend/overlay/public/assets/usdb/explorer.svg /client/frontend/overlay/public/assets/usdb/explorer.svg
 COPY explorer/networks/usdb-testnet-v1.json /client/explorer/networks/usdb-testnet-v1.json
 RUN npm run build
 

@@ -50,9 +50,9 @@ USDB 高度和 BTC 高度属于两条链，不能互相比较。页面每 15 秒
 
 ## USDB 图标与钱包元数据
 
-浏览器内置 USDB Logo，用于桌面／手机导航、原生币标识、标签页／收藏夹、Apple／Android
-快捷方式和默认分享预览。图标随前端镜像发布，默认启动无需从公网下载品牌资源。
-公开原图位于当前浏览器域名下的 `/assets/usdb/logo.png`；不需要开放额外端口。
+桌面和手机导航使用 `/assets/usdb/explorer.svg`。标签页、收藏夹、Apple／Android 快捷方式
+和默认分享预览使用同款 Explorer 图标。原生币与钱包网络元数据继续使用
+`/assets/usdb/logo.png`。图标随前端镜像发布，无需额外端口或外部下载。
 
 `/network.json` 的 `iconUrls` 和 Overview 的 `network.icon_urls` 使用配置的实际访问地址
 （保留非标准端口）。两个添加钱包入口会传递图标 URL，但是否采用由钱包决定；这不等于

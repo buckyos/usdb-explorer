@@ -6,7 +6,7 @@ const path = require('node:path');
 
 async function main() {
   const publicDir = path.resolve(__dirname, '../../../public');
-  const source = await fs.readFile(path.join(publicDir, 'assets/usdb/logo.png'));
+  const source = await fs.readFile(path.join(publicDir, 'assets/usdb/explorer.png'));
   const output = path.join(publicDir, 'assets/favicon');
   const result = await favicons(source, {
     path: '/assets/favicon',
@@ -28,7 +28,7 @@ async function main() {
   }
   await fs.copyFile(path.join(output, 'favicon.ico'), path.join(publicDir, 'favicon.ico'));
   await fs.copyFile(path.join(output, 'android-chrome-192x192.png'), path.join(output, 'logo-icon.png'));
-  // The default share image is the original logo; retain user-provided OG overrides.
+  // The default share image is the Explorer mark; retain user-provided OG overrides.
   await fs.mkdir(path.join(publicDir, 'static'), { recursive: true });
   for (const name of ['og_image.png', 'og_placeholder.png']) {
     await fs.writeFile(path.join(publicDir, 'static', name), source);

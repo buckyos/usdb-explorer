@@ -1,0 +1,20 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-trace-balance-preflight",
+  "type": "fixed",
+  "scopes": ["deployment", "explorer", "documentation", "testing"],
+  "summary": "修复追踪代理拒绝历史余额查询时站点预检仍能通过的问题",
+  "details": [
+    "读取与追踪入口分开时，按同一地址和区块核对 eth_getBalance 结果。追踪入口权限不足、结果无效或余额不一致时阻止继续部署。共用入口只查询一次。"
+  ],
+  "operator_actions": [
+    "使用独立追踪代理时，确认其允许 Blockscout 的历史 eth_getBalance 查询和批量请求，再运行 preflight。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

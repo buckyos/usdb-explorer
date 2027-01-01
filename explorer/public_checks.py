@@ -339,9 +339,19 @@ def preflight(config, identity, *, rpc_factory=ReadRpc, stage=None):
             ("eth_call", [{"to": "0x" + "00" * 20, "data": "0x"}, hex(height)], data)):
         result = read(method, params)
         try:
-            validate(result)
+            expected = validate(result)
         except ValueError:
             raise RpcFailure("RPC_INVALID_RESPONSE", f"read_url: {rpc_operation(method, params)}: invalid result; check node/proxy RPC compatibility") from None
+        # Blockscout routes historical coin balances through its trace transport.
+        # A proxy allowing only debug methods there can silently stall backfill.
+        if method == "eth_getBalance" and settings["trace_url"] != settings["read_url"]:
+            balance = clients["trace_url"](method, params)
+            try:
+                actual = quantity(balance)
+            except ValueError:
+                raise RpcFailure("RPC_INVALID_RESPONSE", f"trace_url: {rpc_operation(method, params)}: invalid balance") from None
+            if actual != expected:
+                raise RpcFailure("RPC_INVALID_RESPONSE", f"trace_url: {rpc_operation(method, params)}: balance differs from read_url")
     if head_height == 0:
         stage("genesis_only")
     stage("trace")

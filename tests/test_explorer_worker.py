@@ -1,5 +1,6 @@
 """Explorer Worker contract tests. All integration traffic stays on loopback."""
 
+from base64 import b64decode
 from contextlib import ExitStack
 import http.client
 import json
@@ -1065,6 +1066,12 @@ class IntegrationTest(unittest.TestCase):
             self.assertNotEqual(subprocess.run(denied, capture_output=True).returncode, 0)
             self.assertFalse(target.exists())
             subprocess.run(approved + ["--mirror", "backup=http://192.168.20.11:28080"], check=True)
+            app = json.loads((target / "dapp_meta/app.json").read_bytes())
+            mime, data = app["presentation"]["links"]["app_icon_url"].split(",", 1)
+            self.assertEqual(mime, "data:image/svg+xml;base64")
+            icon = (ROOT / "frontend/overlay/public/assets/usdb/explorer.svg").read_bytes()
+            self.assertEqual(b64decode(data, validate=True), icon)
+            self.assertIn(icon, [p.read_bytes() for p in (target / "dist/web/assets").glob("*.svg")])
             self.assertTrue(json.loads((target / "delivery.json").read_bytes())["requireSigned"])
             packed = json.loads((target / "dist/policy.json").read_bytes())
             self.assertTrue(packed["classic"] and packed["faucet"])

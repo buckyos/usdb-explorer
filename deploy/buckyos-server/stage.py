@@ -1,5 +1,6 @@
 """Stage a private BuckyOS Server App without the Linux tool, data sources or credentials."""
 import argparse
+from base64 import b64encode
 from pathlib import Path
 import shutil
 import ssl
@@ -19,6 +20,8 @@ def stage(output, profile, *, require_signed=False):
     ctx.load_verify_locations(cadata=profile["ca"])
     link.check(ctx.cert_store_stats()["x509_ca"] == 1, "BAD_CA")
     app = link.parse((HERE / "app.json").read_bytes())
+    icon = (KIT / "console/mark.svg").read_bytes()
+    app["presentation"]["links"]["app_icon_url"] = "data:image/svg+xml;base64," + b64encode(icon).decode("ascii")
     identity = profile["identity"]
     app["owner"] = app["author"] = "did:bns:" + identity["owner"]
     app["did"] = identity["app_did"]

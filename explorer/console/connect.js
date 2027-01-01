@@ -118,6 +118,7 @@ function wizardStep(session, step) {
       ${field("read_url","USDB 读取 RPC","http://127.0.0.1:8545",true)}
       <details class="advanced" ${advanced?"open":""}><summary>独立追踪、广播与参考路径</summary>
         ${field("trace_url","追踪 RPC","默认使用读取 RPC")}
+        ${hint("Blockscout 通过追踪 RPC 批量读取历史余额。独立代理也需允许 eth_getBalance。")}
         ${field("broadcast_url","广播 RPC","仅核对链身份，不发送交易")}
         ${field("reference_url","参考 RPC","可选，用于交叉核对检查点")}
       </details>`) +

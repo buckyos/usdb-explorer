@@ -1,0 +1,20 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-app-icons",
+  "type": "changed",
+  "scopes": ["explorer", "deployment", "documentation", "testing"],
+  "summary": "为 USDB Explorer 和 USDB Explorer Server 分别应用新的桌面和站内图标",
+  "details": [
+    "私有应用包内嵌各自的桌面图标。浏览器导航、标签页、移动快捷方式和分享预览使用 Explorer 图标，钱包网络元数据与原生币图标保持原样。"
+  ],
+  "operator_actions": [
+    "升级对应的私有 App 以更新桌面图标。公开站点的图标随新版站点前端镜像生效。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

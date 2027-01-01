@@ -17,7 +17,7 @@ import {corePath} from "./bitcoin-read"
 import {Trends} from "./trends"
 import {ChainLists, callsLink} from "./lists"
 import {Favorites, Follow} from "./favorites"
-import logo from "../../frontend/overlay/public/assets/usdb/logo.png"
+import logo from "../../frontend/overlay/public/assets/usdb/explorer.svg"
 import illustration from "./blocks.svg"
 import "./style.css"
 

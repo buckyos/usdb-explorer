@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 56 56" role="img">
+  <title>USDB Explorer</title>
+  <defs>
+    <linearGradient id="bg-explorer" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop stop-color="#229D96"/>
+      <stop offset="1" stop-color="#148483"/>
+    </linearGradient>
+  </defs>
+  <rect width="56" height="56" rx="15.68" fill="url(#bg-explorer)"/>
+  <g fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="26.4" cy="26.4" r="14.3" stroke-width="2.3"/>
+    <path d="M36.65 36.65 43.6 43.6" stroke-width="2.85"/>
+    <path d="M20.6 20.35V30.2l2.3 2.35h7l2.3-2.35v-9.85" stroke-width="2.4"/>
+  </g>
+</svg>

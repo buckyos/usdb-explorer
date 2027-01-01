@@ -25,7 +25,7 @@ export default function Brand({ isCollapsed, onClick, className }: Props) {
       overflow="hidden"
       color={{ base: '#242846', _dark: '#f4f4ff' }}
     >
-      <chakra.img src="/assets/usdb/logo.png" alt="USDB logo" width="30px" height="30px" flexShrink={ 0 } borderRadius="50%"/>
+      <chakra.img src="/assets/usdb/explorer.svg" alt="USDB Explorer" width="30px" height="30px" flexShrink={ 0 }/>
       <chakra.span
         fontSize="23px"
         fontWeight="700"

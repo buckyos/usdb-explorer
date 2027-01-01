@@ -1,6 +1,7 @@
 """Assemble a private, single-Worker Explorer candidate for the BuckyOS CLI."""
 
 import argparse
+from base64 import b64encode
 import json
 import re
 import shutil
@@ -31,6 +32,9 @@ def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None, 
             raise ValueError("Expected a unique mirror ID=ORIGIN")
         policy["mirrors"][name] = value
     app = parse((HERE / "app.json").read_bytes())
+    # Desktop must be able to draw the icon before the private Worker starts.
+    icon = (ROOT / "frontend/overlay/public/assets/usdb/explorer.svg").read_bytes()
+    app["presentation"]["links"]["app_icon_url"] = "data:image/svg+xml;base64," + b64encode(icon).decode("ascii")
     app["owner"] = app["author"] = "did:bns:" + owner
     app["did"] = "did:bns:usdbexplorer." + owner
     app_dir = ROOT / "web/dist-buckyos"

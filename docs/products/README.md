@@ -1,13 +1,13 @@
 # USDB 四产品协作基线
 
-这份文档可独立转发给 USDB、USDBNode、Explorer 与钱包开发者。Explorer 已完成 M5.7.5a 本地验证，当前推进 [M6 私有管理服务](server-architecture.md)。单机 BTC 索引实测延期，独立跟踪。下表区分已有实现与拟交付边界，产品拆分不要求同时迁移仓库、安装入口或现网服务。
+这份文档可独立转发给 USDB、USDB Node、Explorer 与钱包开发者。Explorer 已完成 M5.7.5a 本地验证，当前推进 [M6 私有管理服务](server-architecture.md)。单机 BTC 索引实测延期，独立跟踪。下表区分已有实现与拟交付边界，产品拆分不要求同时迁移仓库、安装入口或现网服务。
 
 | 产品 | 面向谁，解决什么问题 | 归属和现状 | 不可引入的依赖 |
 |---|---|---|---|
-| USDBNode | 节点所有者部署、同步、监控和管理节点，按需挖矿 | `buckyos/usdb` 提供节点与 Linux 部署，`buckyos/usdb-node` 提供私有管理控制台。保留独立安装与原生 App 两条路径 | 节点启动、共识、出块和基础同步不应等待站点、Esplora 或钱包 |
-| [USDBExplorerServer](explorer-server.md) | 运营者自建数据源、网站、受限 RPC，可选水龙头和 BTC 地址索引 | `buckyos/usdb-explorer` Linux 服务独立运行，已有本机只读控制台、[接入向导](server-connect.md)和[独立维护](server-lifecycle.md)，可通过[独立 BuckyOS Server App](server-pairing.md)配对只读查看 | 无需用户安装个人浏览器或钱包。可选索引故障不得拖垮主服务 |
-| USDBExplorer | 访客或个人浏览双链、搜索、收藏、比较和分享 | 同仓共享界面。网站由 Server 托管，个人 App 经私有 Worker 读选定数据源，现有私包仍有身份限制 | 不要求本机部署节点或索引，不连 Core、管理口、Esplora 或 Ord，不持有签名权 |
-| [USDBWallet](wallet.md) | 持有人管理 BTC 和 USDB 账户、铸造及跟踪矿工证 | 拟独立交付，先复用现有钱包连接与铸造草稿经验。可选私有 Ord 归 Wallet 管理 | 无需运行公开网站，不向 Server/Node 管理端上传助记词、私钥或提供通用签名接口 |
+| USDB Node | 节点所有者部署、同步、监控和管理节点，按需挖矿 | `buckyos/usdb` 提供节点与 Linux 部署，`buckyos/usdb-node` 提供私有管理控制台。保留独立安装与原生 App 两条路径 | 节点启动、共识、出块和基础同步不应等待站点、Esplora 或钱包 |
+| [USDB Explorer Server](explorer-server.md) | 运营者自建数据源、网站、受限 RPC，可选水龙头和 BTC 地址索引 | `buckyos/usdb-explorer` Linux 服务独立运行，已有本机只读控制台、[接入向导](server-connect.md)和[独立维护](server-lifecycle.md)，可通过[独立 BuckyOS Server App](server-pairing.md)配对只读查看 | 无需用户安装个人浏览器或钱包。可选索引故障不得拖垮主服务 |
+| USDB Explorer | 访客或个人浏览双链、搜索、收藏、比较和分享 | 同仓共享界面。网站由 Server 托管，个人 App 经私有 Worker 读选定数据源，现有私包仍有身份限制 | 不要求本机部署节点或索引，不连 Core、管理口、Esplora 或 Ord，不持有签名权 |
+| [USDB Wallet](wallet.md) | 持有人管理 BTC 和 USDB 账户、铸造及跟踪矿工证 | 拟独立交付，先复用现有钱包连接与铸造草稿经验。可选私有 Ord 归 Wallet 管理 | 无需运行公开网站，不向 Server/Node 管理端上传助记词、私钥或提供通用签名接口 |
 
 ## 运行时依赖
 
@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart TD
-  Web[网站访客] --> S[ExplorerServer 公开入口]
+  Web[网站访客] --> S[Explorer Server 公开入口]
   App[Explorer 个人 App] --> Worker[私有 Worker]
   Worker --> S
   S --> GW[Gateway / Blockscout]
@@ -28,13 +28,13 @@ flowchart TD
   Admin[Server 私有控制台] --> Snap[本机只读快照]
   Collector[Server 采集器] --> Snap
   Collector --> S
-  Node[USDBNode 私有控制台] --> N[节点管理服务]
+  Node[USDB Node 私有控制台] --> N[节点管理服务]
   N --> Chain
   N --> Index
   N --> BTC
   Index --> BH[Balance History]
   BH --> BTC
-  Wallet[USDBWallet] -.-> S
+  Wallet[USDB Wallet] -.-> S
   Wallet -.-> P[自有节点授权接口]
   P --> Index
   P --> Chain
@@ -68,7 +68,7 @@ flowchart TD
 | 责任方 | 近期决策或工作 | 关闭依据 |
 |---|---|---|
 | Node / 部署工具 | 确认归档、tracing、txindex、历史块保留及服务授权，解开旧 Ord 对资源阶段的影响 | 无站点、无 Ord 冷启动持续同步；消费者断开时仍能独立运维 |
-| ExplorerServer | M6.1 与 M6.2a 待真实节点和站点维护验收，M6.2b [站点与 OOD 配对](server-pairing.md#验收记录)及 [Linux 常驻服务](server-pair-service.md#2027-01-01-常驻服务实机验收)主流程实测通过，待验证最后一次退出登录与整机重启。[状态说明与接入](server-observations.md)已验证管理端升级、同机草稿和隔离探针。[域名演练](server-visitor-preview.md)已通过离线测试，公网与原生托管待验。Esplora 实测单独跟踪 | [运维验收](esplora.md)与[里程碑](roadmap.md)中的实测记录 |
+| Explorer Server | 已验证[站点与 OOD 配对](server-pairing.md#验收记录)、[常驻服务](server-pair-service.md#2027-01-01-常驻服务实机验收)、[整站升级与九项探针](server-observations.md#实测范围)和[跨机私网接入](server-connect.md#跨机私网验收)。数据库恢复、整机重启和可选索引待验。[域名演练](server-visitor-preview.md)已通过离线测试，公网与原生托管待验 | [运维验收](esplora.md)与[里程碑](roadmap.md)中的实测记录 |
 | Explorer | 新旧站点共存，个人 App 通用分发 | 无本机节点也能访问，两种入口故障提示一致 |
 | Wallet / 协议 | W0 冻结证据和签名边界，W1 只读原型 | 不依赖生产授权的测试向量与回归结果 |
 
