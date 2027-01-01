@@ -526,22 +526,28 @@ class EsploraTest(unittest.TestCase):
             self.chain[2] = "3"*64
             self.data.update({"/block-height/2": self.chain[2], "/blocks/tip/hash": self.chain[2]})
 
+        def measure(phase, transition):
+            # subprocess.wait may also sleep while collecting du's exit status.
+            # Only the sampler's own interval should advance the fake chain.
+            with mock.patch.object(checks, "time", wraps=time) as clock:
+                clock.sleep.side_effect = transition
+                report = self.cli("measure", "--phase", phase, "--samples", "2")
+                clock.sleep.assert_called_once_with(10)
+                return report
+
         with mock.patch.object(checks.shutil, "disk_usage", return_value=mock.Mock(free=2 * checks.GIB)):
-            with mock.patch.object(checks.time, "sleep", advance):
-                result = self.cli("measure", "--phase", "catchup", "--samples", "2")
+            result = measure("catchup", advance)
             self.assertEqual(result["samples"][0]["lag_blocks"], 1)
             self.assertEqual(result["samples"][0]["status"], "CATCHING_UP")
             self.assertEqual(result["failures"], 1)
             self.assertGreater(result["growth_bytes"], 0)
             self.assertEqual(result["previous_blocks_replaced"], 0)
-            with mock.patch.object(checks.time, "sleep", replace):
-                result = self.cli("measure", "--phase", "reorg", "--samples", "2")
+            result = measure("reorg", replace)
             self.assertEqual(result["previous_blocks_replaced"], 1)
             self.assertEqual(result["failures"], 0)
             self.assertIn("probe_p95_ms", result)
             self.status = 503
-            with mock.patch.object(checks.time, "sleep", lambda _: setattr(self, "status", 200)):
-                result = self.cli("measure", "--phase", "bootstrap", "--samples", "2")
+            result = measure("bootstrap", lambda _: setattr(self, "status", 200))
             self.assertEqual(result["failures"], 1)
             self.assertEqual(result["status"], "OK")
             self.assertIn("first_ok_ms", result)
