@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "did": "did:bns:usdbexplorerserver.alice",
+  "name": "usdbexplorerserver",
+  "version": "0.1.0",
+  "owner": "did:bns:alice",
+  "author": "did:bns:alice",
+  "show_name": "USDB Explorer Server",
+  "categories": [
+    "dapp"
+  ],
+  "permissions": [],
+  "window": {
+    "mobile_header": "standard"
+  },
+  "selector_type": "single",
+  "service_config_tips": {
+    "service_endpoints": {
+      "www": {
+        "protocol": "http",
+        "inner_port": 3000,
+        "required": true,
+        "expose": {
+          "route": {
+            "type": "web"
+          },
+          "scope": "",
+          "allow_guest": false
+        }
+      }
+    }
+  },
+  "presentation": {
+    "title": {
+      "en": "USDB Explorer Server",
+      "zh-CN": "USDB Explorer Server"
+    },
+    "summary": {
+      "zh-CN": "接入已有 Explorer Server，查看站点运行状态、访问路径和脱敏诊断。",
+      "en": "Pair with an existing Explorer Server to review site health and sanitized diagnostics."
+    },
+    "description": {},
+    "icons": {},
+    "links": {},
+    "license": "UNLICENSED"
+  }
+}

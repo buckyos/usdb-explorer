@@ -463,6 +463,12 @@ class PublicServicesTests(unittest.TestCase):
         self.assertFalse((kit / "docker").exists())
         self.assertFalse((kit / "node.env").exists())
         PUBLIC.verify_kit(kit)
+        pairing = [kit / "usdb-explorer", "server", "pair", "--dir", self.root / "pair"]
+        profile = subprocess.check_output([*pairing, "init", "--zone", "alice.example.test", "--zone-id",
+                                           "did:bns:alice", "--owner", "alice", "--host", "192.168.20.10",
+                                           "--peer", "192.168.20.20"], cwd=self.root)
+        self.assertEqual(json.loads(profile)["scope"], "explorer.snapshot.read")
+        self.assertEqual(json.loads(subprocess.check_output([*pairing, "list"], cwd=self.root))["grants"], [])
         snapshot = self.root / "private" / "server.json"
         subprocess.run([kit / "usdb-explorer", "server", "collect", "--state-dir", self.root / "unprepared",
                         "--snapshot", snapshot], check=True, capture_output=True, timeout=10)

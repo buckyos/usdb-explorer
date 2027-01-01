@@ -17,8 +17,8 @@ from public_config import DIGEST_IMAGE, image_lock
 from network_contract import check_network
 from release_installer import render_installer
 
-FILES = ("usdb-explorer", "usdb-public", "usdb_public.py", "public_setup.py", "public_status.py", "public_config.py", "public_checks.py", "ingress_checks.py", "faucet_config.py", "faucet_cli.py", "esplora.py", "esplora_checks.py", "config.example.json",
-         "node_discovery.py", "server_lifecycle.py", "server_connect.py", "server_console.py", "server_snapshot.py", "server_collector.py", "server_demo.py",
+FILES = ("usdb-explorer", "usdb-public", "usdb_public.py", "public_setup.py", "public_status.py", "public_config.py", "endpoint.py", "public_checks.py", "ingress_checks.py", "faucet_config.py", "faucet_cli.py", "esplora.py", "esplora_checks.py", "config.example.json",
+         "node_discovery.py", "server_lifecycle.py", "server_link.py", "server_pair.py", "server_connect.py", "server_console.py", "server_snapshot.py", "server_collector.py", "server_demo.py",
          "console/connect.js", "console/index.html", "console/console.css", "console/console.js", "console/mark.svg", "console/rack.svg",
          "assets/Dockerfile.electrs", "assets/guard-electrs.sh",
          "assets/images.lock.json", "assets/start-rpc-host.sh", "networks/usdb-testnet-v1.json", "networks/usdb-testnet-v1.contract.json", "README.md")

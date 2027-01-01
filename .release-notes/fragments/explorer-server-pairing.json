@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-pairing",
+  "type": "added",
+  "scopes": ["deployment", "security", "documentation", "testing"],
+  "summary": "新增 BuckyOS Explorer Server 私有应用与已有站点的只读配对",
+  "details": [
+    "站点可单独启用私网快照服务，通过一次性邀请和客户端证书指纹审批设置授权期限，支持查询、审计和撤销。",
+    "独立 App 校验 BuckyOS 所有者和应用实例，使用双向 TLS 读取脱敏快照。验证失败或快照过期时停止显示，现有访客入口与个人浏览器保持原状。"
+  ],
+  "operator_actions": [
+    "现有站点无需操作。需要接入时使用 usdb-explorer server pair init 创建专用身份，仅用 profile.json 构建目标所有者的私有包。读取端口只允许预定的 OOD 私网来源。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

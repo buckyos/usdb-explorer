@@ -1,77 +1,30 @@
 """BuckyOS standard Python Worker for the USDB Explorer read-only client."""
 
-import base64
 import hmac
-import http.client
 import json
 import logging
 import os
 import re
 import secrets
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+from owner_session import OwnerSession, SESSION, VerifyHub, WorkerServer, runtime as owner_runtime
 from favorites import Favorites, MAX_BYTES, decode
 from source_manager import CUSTOM_ID, Manager
-from source import PREFIX, Fault, Source, directory, hostname, parse, require
+from source import PREFIX, Fault, Source, directory, parse, require
 
 ROOT = Path(__file__).resolve().parent
-SESSION = "buckyos_session_token="
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
          ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml"}
 
 
-def claims(token):
-    part = token.split(".")[1]
-    return parse(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-
-
 def runtime(env, policy):
-    """Match the platform-provided runtime identity to the private package."""
-    document = parse(env["BUCKYOS_ZONE_CONFIG"])["zone_document"]
-    zone = parse(document) if document.startswith("{") else claims(document)
-    owner = policy["owner"]
-    app = f"did:bns:usdbexplorer.{owner}"
-    instance = f"usdbexplorer.{owner}.bns.did@{owner}"
-    require(hostname(policy["zone"]) and policy["zone"] == zone["hostname"]
-            and policy["zone_id"] == zone["id"]
-            and env["BUCKYOS_APP_DID"] == app
-            and env["BUCKYOS_OWNER_USER_ID"] == owner
-            and env["BUCKYOS_APP_INSTANCE_ID"] == instance, "INSTANCE_MISMATCH", 403)
-    return instance
+    return owner_runtime(env, policy, "usdbexplorer")
 
 
-class VerifyHub:
-    """Only verify-hub may authenticate a cookie for this particular App instance."""
-
-    def __init__(self, gateway):
-        self.gateway = gateway
-
-    def __call__(self, token, instance):
-        seq = secrets.randbelow(2**48)
-        data = {"method": "verify_token", "sys": [seq],
-                "params": {"session_token": token, "expected_target": {
-                    "kind": "app", "app_instance_id": instance}}}
-        conn = http.client.HTTPConnection(self.gateway, 3180, timeout=2)
-        try:
-            conn.request("POST", "/kapi/verify-hub", json.dumps(data),
-                         {"Content-Type": "application/json"})
-            response = conn.getresponse()
-            body = response.read(8193)
-            require(response.status == 200 and len(body) <= 8192, "AUTH_UNAVAILABLE", 503)
-            result = parse(body)
-            sys = result.get("sys")
-            require(type(sys) is list and sys and sys[0] == seq, "AUTH_UNAVAILABLE", 503)
-            return result.get("result") is True and "error" not in result
-        except (OSError, http.client.HTTPException, ValueError, RecursionError):
-            raise Fault("AUTH_UNAVAILABLE", 503) from None
-        finally:
-            conn.close()
-
-
-class App(BaseHTTPRequestHandler):
+class App(OwnerSession, BaseHTTPRequestHandler):
     timeout = 16
     server_version = "Explorer"
     sys_version = ""
@@ -79,29 +32,6 @@ class App(BaseHTTPRequestHandler):
     def log_message(self, *_):
         # Default http.server logs contain the full request target.
         pass
-
-    def header(self, name):
-        values = self.headers.get_all(name, [])
-        require(len(values) <= 1, "INVALID_HEADERS", 400)
-        return values[0] if values else ""
-
-    def session(self):
-        cookies = [c.strip()[len(SESSION):] for c in self.header("Cookie").split(";")
-                   if c.strip().startswith(SESSION)]
-        require(len(cookies) == 1 and len(cookies[0]) <= 12288 and
-                re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", cookies[0], re.ASCII), "LOGIN_REQUIRED", 401)
-        token = cookies[0]
-        require(self.server.verify(token, self.server.instance) is True, "LOGIN_REQUIRED", 401)
-        # Read the claims only after verify-hub has verified the exact token.
-        try:
-            user = claims(token)
-        except (ValueError, RecursionError):
-            raise Fault("LOGIN_REQUIRED", 401) from None
-        require(type(user.get("exp")) is int and user["exp"] > time.time(), "LOGIN_REQUIRED", 401)
-        require(user.get("principal_kind") == "user" and user.get("sub") == self.server.owner
-                and user.get("restricted", False) is False, "OWNER_REQUIRED", 403)
-        self.verified_token = token
-        return user["exp"]
 
     def private_token(self, verify, kind="FAVORITES"):
         app = self.server
@@ -235,45 +165,9 @@ class App(BaseHTTPRequestHandler):
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = respond
 
 
-class Server(ThreadingHTTPServer):
-    """Bound concurrent requests and share a small per-App rate budget."""
-
+class Server(WorkerServer):
     def __init__(self, address):
-        self.slots = threading.BoundedSemaphore(8)
-        self.lock = threading.Lock()
-        self.last = time.monotonic()
-        self.tokens = 24
         super().__init__(address, App)
-
-    def allow(self):
-        with self.lock:
-            now = time.monotonic()
-            self.tokens = min(24, self.tokens + (now - self.last) * 4)
-            self.last = now
-            if self.tokens < 1:
-                return False
-            self.tokens -= 1
-            return True
-
-    def process_request(self, sock, address):
-        if not self.slots.acquire(blocking=False):
-            try:
-                sock.settimeout(0.5)
-                sock.sendall(b"HTTP/1.0 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-            finally:
-                self.shutdown_request(sock)
-            return
-        try:
-            super().process_request(sock, address)
-        except Exception:
-            self.slots.release()
-            raise
-
-    def process_request_thread(self, *args):
-        try:
-            super().process_request_thread(*args)
-        finally:
-            self.slots.release()
 
 
 def create(address, policy, instance, verify, web, data_dir=None):

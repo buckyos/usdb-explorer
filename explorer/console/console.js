@@ -1,5 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
+const paired = document.documentElement.dataset.mode === "paired";
 const demo = document.documentElement.dataset.mode === "demo";
 const connecting = document.documentElement.dataset.mode === "connect";
 const api = "/api/server/v1/snapshot";
@@ -110,6 +111,7 @@ function dashboard(doc) {
 }
 
 function onboarding() {
+  if (paired) return card("已接入的节点",hint("此处展示远端站点的节点检查结果。更换上游请在站点主机操作。"));
   const text = demo ? "使用合成样本预览接入流程。演示不会连接实际节点或写入文件。" :
     "在站点主机另开终端运行 usdb-explorer server connect，再按终端提示进入独立向导。";
   return card("接入节点",hint(text),demo ? '<button id="tryWizard" class="primary">体验接入向导</button>' : "");
@@ -163,14 +165,14 @@ function faucet({site, faucet:f}) {
 }
 
 function system(doc) {
-  return card("部署与资源", list([["采集工具",esc(doc.tool)],["已准备版本",esc(doc.site?.release || "—")],
+  return (paired ? grantCard() : "") + card("部署与资源", list([["采集工具",esc(doc.tool)],["已准备版本",esc(doc.site?.release || "—")],
     ["部署目录分区可用",doc.disk_free_bytes == null ? "—" : (doc.disk_free_bytes / 2**30).toFixed(1)+" GiB"],
     ["配置内存预算",doc.site ? num(doc.site.memory_gib)+" GiB" : "—"],["快照时间",time(doc.captured_at)],
-    ["数据模式",demo ? "独立演示" : "本机采集"]])) +
-    card("安装与恢复",hint("在站点主机的终端中操作。以下安装和升级命令只生成计划，自定义部署请指定配置和状态目录。") +
+    ["数据模式",demo ? "独立演示" : paired ? "远程只读" : "本机采集"]])) +
+    (paired ? "" : card("安装与恢复",hint("在站点主机的终端中操作。以下安装和升级命令只生成计划，自定义部署请指定配置和状态目录。") +
       list([["新站预检","usdb-explorer server install"], ["升级预检","usdb-explorer server upgrade"],
         ["查看配置备份","usdb-explorer server backups"]]) +
-      hint("维护前单独备份数据库和水龙头等数据卷。配置备份只包含当前部署文件和凭据。")) +
+      hint("维护前单独备份数据库和水龙头等数据卷。配置备份只包含当前部署文件和凭据。"))) +
     card("诊断报告",hint("下载当前只读快照和诊断结果。报告包含访客地址、网络、版本、容量和领取摘要，请仅向可信运维人员提供。") +
       `<button class="primary" id="download">${icon("download")}导出诊断 JSON</button>`);
 }
@@ -195,6 +197,7 @@ function render() {
     card(health[current.health][0],hint("本次没有可展示的站点观察。") + link("system","查看部署与诊断"));
   $("content").classList.toggle("stale", current.health === "stale");
   $("content").innerHTML = alerts(key) + view;
+  if (paired) bindGrant();
   $("tryWizard")?.addEventListener("click",()=>openWizard(demoOptions()));
   const details = document.querySelector(".notice");
   if (details) {
@@ -272,32 +275,35 @@ $("shield").innerHTML = icon("shield");
 $("refresh").innerHTML = icon("refresh") + "刷新";
 $("demo").hidden = !demo;
 $("logout").hidden = demo;
-$("login").onsubmit = event => {
-  event.preventDefault();
-  if (loading) return;
-  token = $("secret").value.trim();
-  $("secret").value = "";
-  refresh();
-};
-$("logout").onclick = ()=>login();
-$("scenario").onchange = refresh;
-$("refresh").onclick = refresh;
-window.addEventListener("hashchange",()=>{
-  if (!connecting) { closeWizard(); render(); window.scrollTo(0,0); }
-});
-window.addEventListener("pagehide",()=>{ if (!demo) login(); });
-if (demo) refresh();
+if (paired) startPairing();
 else {
-  if (connecting) {
-    $("loginHint").textContent = "输入 server connect 启动终端中的临时口令，检查节点并生成独立配置草稿。";
-    $("title").textContent = "节点接入向导";
-    document.title = "节点接入 · USDB Explorer Server";
-    document.querySelector(".foot").textContent = "本机接入 · 仅生成草稿";
-    document.querySelector(".brand").removeAttribute("href");
+  $("login").onsubmit = event => {
+    event.preventDefault();
+    if (loading) return;
+    token = $("secret").value.trim();
+    $("secret").value = "";
+    refresh();
+  };
+  $("logout").onclick = ()=>login();
+  $("scenario").onchange = refresh;
+  $("refresh").onclick = refresh;
+  window.addEventListener("hashchange",()=>{
+    if (!connecting) { closeWizard(); render(); window.scrollTo(0,0); }
+  });
+  window.addEventListener("pagehide",()=>{ if (!demo) login(); });
+  if (demo) refresh();
+  else {
+    if (connecting) {
+      $("loginHint").textContent = "输入 server connect 启动终端中的临时口令，检查节点并生成独立配置草稿。";
+      $("title").textContent = "节点接入向导";
+      document.title = "节点接入 · USDB Explorer Server";
+      document.querySelector(".foot").textContent = "本机接入 · 仅生成草稿";
+      document.querySelector(".brand").removeAttribute("href");
+    }
+    login();
   }
-  login();
-}
-if (!demo && !connecting) {
-  setInterval(()=>{if (!document.hidden) refresh();},30000);
-  document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
+  if (!demo && !connecting) {
+    setInterval(()=>{if (!document.hidden) refresh();},30000);
+    document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
+  }
 }

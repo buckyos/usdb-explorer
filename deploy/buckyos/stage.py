@@ -59,7 +59,7 @@ def stage(output, zone, zone_id, owner, endpoint, mirrors=(), public_base=None, 
     script = output / "dist"
     script.mkdir()
     write(script / "policy.json", dict(policy, registry=catalog["btc_activation_registry_id"]))
-    for name in ("main.py", "source.py", "favorites.py", "private_store.py", "source_manager.py"):
+    for name in ("main.py", "owner_session.py", "source.py", "favorites.py", "private_store.py", "source_manager.py"):
         shutil.copyfile(ROOT / "worker" / name, script / name)
     shutil.copytree(app_dir, script / "web")
     for name in ("react", "react-dom", "scheduler", "lucide-react"):

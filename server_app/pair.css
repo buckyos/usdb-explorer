@@ -1,0 +1,14 @@
+
+[data-mode="paired"] #login{width:min(100%,480px);padding:30px;min-width:0}
+[data-mode="paired"] #login h1{margin-top:24px;font-size:24px}
+[data-mode="paired"] #login p{margin-bottom:15px;line-height:1.7}
+.pair-brand{display:flex;align-items:center;gap:12px;font-size:17px}
+.pair-brand small{display:block;font-size:10px;font-weight:650;letter-spacing:.13em}
+.keys{margin-block:16px}
+.keys summary{cursor:pointer;color:var(--accent)}
+.proof{font-size:12px;color:var(--muted);margin:16px 0}
+.proof code{display:block;color:var(--ink);padding:11px 13px;background:var(--base);border:1px solid var(--edge);border-radius:8px;word-break:break-all;user-select:all;font-size:13px}
+#login .row b{overflow-wrap:anywhere}
+#login #reviewPair{margin-top:16px}
+#disconnect{color:var(--bad);justify-content:center}
+@media(max-width:500px){[data-mode="paired"] #login{padding:20px}.pair-brand{font-size:15px}}

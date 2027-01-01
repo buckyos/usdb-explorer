@@ -1,6 +1,8 @@
-# M6.1 私有管理 API v1
+# Explorer Server 私有管理 API v1
 
 [运行方法与边界](server-architecture.md) · [产品设计](explorer-server.md)
+
+## M6.1 本机快照
 
 仅 `127.0.0.1` 的固定端口。`GET /api/server/v1/snapshot` 携带 `Authorization: Bearer <本次启动口令>`。同源加载的静态页面可以匿名打开，读取实际数据必须认证。不支持 URL 口令、Cookie、跨域访问、参数指定数据源或写接口。口令仅留在当前页面内存。演示进程无文件入口，允许额外路径 `/api/server/v1/snapshot/{healthy,degraded,stale,empty}`。
 
@@ -36,3 +38,27 @@
 | `POST /api/server/v1/connect/save` | 仅接受 `review` 与布尔值 `accept_limited`。使用本进程最近一次核验的候选配置，120 秒有效。受限能力须显式确认。成功仅返回 `{"status":"saved"}` |
 
 接入同时仅允许一个操作。客户端无法指定 RPC 方法、凭据文件、输出目录或启停服务。重新检查会撤销上次审核结果，源文件有效配置或部署清单变化时要求重新启动向导。草稿使用私有临时文件并原子创建新名称，不覆盖已有文件。请求格式错误返回 400，认证与来源错误返回 401 或 403。状态冲突、过期及目标已存在返回 409 和固定错误码。探测结果为 `blocked` 时仍返回 200 以显示各项诊断，但不签发审核标识。
+
+## M6.2b 私有 Server App
+
+独立 Worker 与本机 `serve` 使用不同监听和认证。浏览器仅访问 `https://usdbexplorerserver.<zone>`。同源 API 核对唯一会话 Cookie、完整目标实例、非受限所有者和有效期，返回前再次核验。POST 要求精确 Origin、`application/json`、最多 512 字节和绑定会话及 profile 的 `X-Server-CSRF`。拒绝 Bearer、额外参数、额外字段和跨源请求，响应禁止缓存。
+
+| Worker 接口 | 用途 |
+|---|---|
+| `GET /api/server/v1/snapshot` | 获取配对状态及会话元数据。仅有效授权返回 `report`，沿用上方快照和诊断结构，`mode=paired` |
+| `POST /api/server/v1/claim` | 仅接受 `invitation`。Worker 生成密钥和证书请求，提交后读取待审批状态 |
+| `POST /api/server/v1/disconnect` | 仅接受当前授权 `id`。站点确认撤销后删除本机凭据 |
+
+状态有 `unpaired`、`pending`、`active`、`expired`、`revoked`。响应包括 `session_expires`、`csrf`、`scope`、`host`、`port`、`ca_sha256` 和 `owner`，有授权记录时附带编号、客户端指纹、时长和已知截止时间。过期和撤权状态在清除客户端凭据后转为未配对。401 表示登录无效，403 表示身份或来源受限，409 表示邀请或授权冲突、并发忙，429 表示限流，502/503 表示远端、认证服务、运行依赖或快照不可用。错误只返回固定代码。
+
+### Worker 到站点
+
+`usdb-explorer-pair:v1` profile 只声明固定地址、端口、专用 CA、Zone、所有者、App 身份与 `explorer.snapshot.read`。请求仅可发往预设私网 IP，禁止跟随重定向。下列接口只在 `server pair serve` 上提供。站点按连接源 IP、Host、TLS 和授权库校验，拒绝浏览器 Cookie、Origin 和 Authorization。
+
+| 站点接口 | 认证和响应 |
+|---|---|
+| `POST /explorer-server/v1/claim` | 单向 TLS、一次性邀请、profile 摘要、CSR，最多 4096 字节。签发客户端证书，进入待审批状态 |
+| `GET /explorer-server/v1/snapshot` | 双向 TLS、已登记客户端证书。返回授权状态，仅有效且已批准时附带新鲜的 v1 快照。Worker 再次校验并生成 report |
+| `POST /explorer-server/v1/disconnect` | 双向 TLS，按证书定位并撤销自身授权，请求无正文 |
+
+站点每次读取都核对授权期限和快照时效。缺失、损坏、超期时不返回历史快照。运行流程、审批和轮换见[配对指南](server-pairing.md)。

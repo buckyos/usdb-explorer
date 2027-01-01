@@ -3,7 +3,6 @@
 import datetime
 import http.client
 import ipaddress
-import json
 import re
 import socket
 import ssl
@@ -11,50 +10,14 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from owner_session import Fault, hostname, parse, require
+
 HASH = re.compile(r"0x[0-9a-f]{64}")
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 HEIGHT = re.compile(r"0|[1-9][0-9]{0,19}")
-LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 MAX_BYTES = 8 << 20
 SCHEMA = "usdb-explorer-public:v1"
 PREFIX = "/client/v1/usdb-testnet-v1/"
-
-
-class Fault(Exception):
-    """A controlled code and HTTP status safe to expose to the client."""
-
-    def __init__(self, code="INVALID_RESPONSE", status=502):
-        super().__init__(code)
-        self.code = code
-        self.status = status
-
-
-def require(condition, code="INVALID_RESPONSE", status=502):
-    if not condition:
-        raise Fault(code, status)
-
-
-def parse(data):
-    """Reject duplicate fields before inspecting an identity or a response."""
-    def unique(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise ValueError("Duplicate field")
-        return result
-
-    def invalid(_):
-        raise ValueError("Invalid number")
-
-    result = json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
-    if type(result) is not dict:
-        raise ValueError("Object required")
-    return result
-
-
-def hostname(value):
-    return (isinstance(value, str) and 1 < len(value) <= 253 and "." in value
-            and all(LABEL.fullmatch(part) for part in value.split("."))
-            and not value.split(".")[-1].isdigit())
 
 
 def directory(policy):

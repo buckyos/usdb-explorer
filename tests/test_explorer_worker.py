@@ -1084,7 +1084,7 @@ class IntegrationTest(unittest.TestCase):
             script = next((root / "web/assets").glob("*.js")).read_text()
             for method in ("window.ethereum", "wallet_addEthereumChain", "eth_getBlockByNumber", "/network.json"):
                 self.assertNotIn(method, script)
-            for name in ("main.py", "source.py", "favorites.py", "private_store.py", "source_manager.py"):
+            for name in ("main.py", "owner_session.py", "source.py", "favorites.py", "private_store.py", "source_manager.py"):
                 self.assertEqual((root / name).read_bytes(), (ROOT / "worker" / name).read_bytes())
             owner = policy["owner"]
             zone = json.dumps(dict(hostname=policy["zone"], id=policy["zone_id"]))

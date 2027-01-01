@@ -26,6 +26,8 @@ def add_parser(actions):
     add_connect(commands)
     from server_lifecycle import add_parser as add_lifecycle
     add_lifecycle(commands)
+    import server_pair
+    server_pair.add_parser(commands)
     for name, description in (("collect", "Collect a sanitized snapshot from a prepared deployment"),
                               ("serve", "View private snapshots using a temporary terminal password"),
                               ("demo", "Explore isolated synthetic samples without a deployment")):
@@ -153,6 +155,9 @@ def listener(port, *, snapshot=None, token=None, wizard=None):
 
 
 def execute(args, version):
+    if args.server_command == "pair":
+        import server_pair
+        return server_pair.execute(args)
     if getattr(args, "maintenance", False):
         from server_lifecycle import execute as maintain
         return maintain(args, version)

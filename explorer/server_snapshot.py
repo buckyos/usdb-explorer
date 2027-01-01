@@ -9,7 +9,7 @@ import stat
 import tempfile
 import time
 
-from public_config import endpoint
+from endpoint import endpoint
 
 VERSION = "usdb-explorer-server:v1"
 LIMIT = 128 * 1024
