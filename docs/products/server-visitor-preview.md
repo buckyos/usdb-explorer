@@ -2,6 +2,8 @@
 
 [开发计划](roadmap.md) · [私有 Server App](server-pairing.md) · [个人 Explorer](../client/README.md)
 
+本页保留隔离演练时的现场记录。后续独立访客应用的搭建和实测见 [M6.2c 访客网站](server-visitor-live.md)。
+
 ## 结论与边界
 
 建议复用已有 OOD 演练一个独立访客域名。将访客路由与私有管理 App 分开，访客只访问独立的只读服务，管理端继续校验所有者和站点证书。先做专用访客入口，再考虑节点与站点多容器托管。

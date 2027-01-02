@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-guest-website",
+  "type": "added",
+  "scopes": ["explorer", "deployment", "documentation", "testing"],
+  "summary": "新增可独立安装的 BuckyOS 测试网只读访客网站",
+  "details": [
+    "匿名访客通过单独的 HTTPS 子域名浏览 USDB 区块、交易、账户和矿工证。个人浏览器和站点管理应用保留原有身份限制。",
+    "网站只读取指定站点的白名单数据，核对网络身份并筛选字段，不转发登录信息，不提供 RPC、水龙头和管理接口。"
+  ],
+  "operator_actions": [
+    "仅计划开放访客网站的运营方需要单独构建并安装访客包。请先核实域名、证书和数据来源，再确认匿名访问范围。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": false
+  },
+  "references": []
+}

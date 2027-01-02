@@ -6,7 +6,7 @@
 |---|---|---|---|
 | USDB Node | 节点所有者部署、同步、监控和管理节点，按需挖矿 | `buckyos/usdb` 提供节点与 Linux 部署，`buckyos/usdb-node` 提供私有管理控制台。保留独立安装与原生 App 两条路径 | 节点启动、共识、出块和基础同步不应等待站点、Esplora 或钱包 |
 | [USDB Explorer Server](explorer-server.md) | 运营者自建数据源、网站、受限 RPC，可选水龙头和 BTC 地址索引 | `buckyos/usdb-explorer` Linux 服务独立运行，已有本机只读控制台、[接入向导](server-connect.md)和[独立维护](server-lifecycle.md)，可通过[独立 BuckyOS Server App](server-pairing.md)配对只读查看 | 无需用户安装个人浏览器或钱包。可选索引故障不得拖垮主服务 |
-| USDB Explorer | 访客或个人浏览双链、搜索、收藏、比较和分享 | 同仓共享界面。网站由 Server 托管，个人 App 经私有 Worker 读选定数据源，现有私包仍有身份限制 | 不要求本机部署节点或索引，不连 Core、管理口、Esplora 或 Ord，不持有签名权 |
+| USDB Explorer | 访客或个人浏览双链、搜索、收藏、比较和分享 | 同仓共享界面。网站由 Server 托管，也可经独立 OOD 访客应用提供只读入口，个人 App 经私有 Worker 读选定数据源，现有私包仍有身份限制 | 不要求本机部署节点或索引，不连 Core、管理口、Esplora 或 Ord，不持有签名权 |
 | [USDB Wallet](wallet.md) | 持有人管理 BTC 和 USDB 账户、铸造及跟踪矿工证 | 拟独立交付，先复用现有钱包连接与铸造草稿经验。可选私有 Ord 归 Wallet 管理 | 无需运行公开网站，不向 Server/Node 管理端上传助记词、私钥或提供通用签名接口 |
 
 ## 运行时依赖
@@ -16,8 +16,11 @@
 ```mermaid
 flowchart TD
   Web[网站访客] --> S[Explorer Server 公开入口]
+  Web -.-> Guest[OOD 访客网站]
+  Guest --> S
   App[Explorer 个人 App] --> Worker[私有 Worker]
   Worker --> S
+  Worker -.->|其他 Zone| Guest
   S --> GW[Gateway / Blockscout]
   GW --> Chain[USDB Chain 私网 RPC]
   GW -.-> Index[USDB Indexer 只读查询]
@@ -68,7 +71,7 @@ flowchart TD
 | 责任方 | 近期决策或工作 | 关闭依据 |
 |---|---|---|
 | Node / 部署工具 | 确认归档、tracing、txindex、历史块保留及服务授权，解开旧 Ord 对资源阶段的影响 | 无站点、无 Ord 冷启动持续同步；消费者断开时仍能独立运维 |
-| Explorer Server | 已验证[站点与 OOD 配对](server-pairing.md#验收记录)、[常驻服务](server-pair-service.md#2027-01-01-常驻服务实机验收)、[整站升级与九项探针](server-observations.md#实测范围)和[跨机私网接入](server-connect.md#跨机私网验收)。数据库恢复、整机重启和可选索引待验。[域名演练](server-visitor-preview.md)已通过离线测试，公网与原生托管待验 | [运维验收](esplora.md)与[里程碑](roadmap.md)中的实测记录 |
+| Explorer Server | 已验证[站点与 OOD 配对](server-pairing.md#验收记录)、[常驻服务](server-pair-service.md#2027-01-01-常驻服务实机验收)、[整站升级与九项探针](server-observations.md#实测范围)和[跨机私网接入](server-connect.md#跨机私网验收)。数据库恢复、整机重启和可选索引待验。[独立访客网站](server-visitor-live.md)已通过现有 Zone 的公网 HTTPS 验收。独立域名与整站原生托管待验 | [运维验收](esplora.md)与[里程碑](roadmap.md)中的实测记录 |
 | Explorer | 新旧站点共存，个人 App 通用分发 | 无本机节点也能访问，两种入口故障提示一致 |
 | Wallet / 协议 | W0 冻结证据和签名边界，W1 只读原型 | 不依赖生产授权的测试向量与回归结果 |
 

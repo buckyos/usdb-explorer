@@ -39,6 +39,7 @@ jobs:
           python3 tests/test_server_console.py
           python3 tests/test_server_connect.py
           python3 tests/test_server_pair.py
+          python3 tests/test_visitor.py VisitorTests
           python3 tests/test_server_pair_service.py
           python3 tests/test_server_lifecycle.py
           python3 tests/test_preflight_diagnostics.py
@@ -127,6 +128,7 @@ jobs:
           "$runtime" -B tests/test_server_console.py BrowserTests
           "$runtime" -B tests/test_server_connect.py BrowserTests
           "$runtime" -B tests/test_server_pair.py BrowserTests
+          "$runtime" -B tests/test_visitor.py BrowserTests
           mkdir /tmp/explorer-nginx
           (cd /tmp/explorer-nginx && apt-get download nginx && dpkg-deb -x nginx_*.deb .)
           EXPLORER_NGINX=/tmp/explorer-nginx/usr/sbin/nginx "$runtime" -B tests/test_client_entry.py
