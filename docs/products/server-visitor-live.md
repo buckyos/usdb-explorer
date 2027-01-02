@@ -2,6 +2,8 @@
 
 [开发计划](roadmap.md) · [隔离演练](server-visitor-preview.md) · [管理端配对](server-pairing.md) · [个人浏览器](../client/README.md)
 
+后续分两条线跟踪。[独立域名与公网直连](visitor-domains.md)待管理员确认，[Bitcoin 数据接入](r32-bitcoin-and-ord.md)复用已上线的访客子域。以下验收范围限定为访客包 0.1.0。
+
 ## 对外开放什么
 
 独立安装 `USDB Explorer Web`（应用名 `explorer`），使用已有 Zone 的单级子域。区块浏览、账户排行、内部交易、矿工证等页面复用网站构建。原站仍运行在独立主机上。管理端和个人 App 的授权、数据和升级分别维护。

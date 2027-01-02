@@ -1,6 +1,6 @@
 # USDB 四产品协作基线
 
-这份文档可独立转发给 USDB、USDB Node、Explorer 与钱包开发者。Explorer 已完成 M5.7.5a 本地验证，当前推进 [M6 私有管理服务](server-architecture.md)。单机 BTC 索引实测延期，独立跟踪。下表区分已有实现与拟交付边界，产品拆分不要求同时迁移仓库、安装入口或现网服务。
+这份文档可独立转发给 USDB、USDB Node、Explorer 与钱包开发者。[私有管理服务](server-architecture.md)和[访客子域](server-visitor-live.md)已完成主流程联调。下一轮建议并行推进 [Bitcoin 浏览和 r32 节点解耦](r32-bitcoin-and-ord.md)。完整 BTC 地址索引和独立域名各自排期。下表区分已有实现与拟交付边界，产品拆分不要求同时迁移仓库、安装入口或现网服务。
 
 | 产品 | 面向谁，解决什么问题 | 归属和现状 | 不可引入的依赖 |
 |---|---|---|---|
@@ -64,7 +64,7 @@ flowchart TD
 | 自建网站 / 官方数据源 | Server 接入符合能力要求的 Node，可跨机器。按需启用 Esplora |
 | 使用钱包 | Wallet 加受信数据源和外部钱包。高级用户可授权自己的 Node，并自建 Ord |
 
-测试站候选统一为 `https://usdb-testnet.buckyos.org`，浏览页面 `/explorer/`，数据源填无路径的 HTTPS origin。`testnet.buckyos.org` 可作入口别名，API 不依赖跳转。此为目标域名方案，未声明 DNS、证书或生产发布已完成。测试链 `usdb-testnet-v1`（202610030）锚定 **Bitcoin 主网**，测试铸造也可能消耗真实 BTC。独立实验链不得冒充测试网。主网须另发网络配置和独立域名。
+当前访客站使用现有 Zone 子域的根路径 `/`，数据源填无路径的 HTTPS origin。[独立域名方案与管理员确认单](visitor-domains.md)暂缓实施。`https://usdb-testnet.buckyos.org` 为候选主域名，原规划的 `/explorer/` 兼容路径和 `testnet.buckyos.org` 别名尚未验收，API 不依赖跳转。测试链 `usdb-testnet-v1`（202610030）锚定 **Bitcoin 主网**，测试铸造也可能消耗真实 BTC。独立实验链不得冒充测试网。主网须另发网络配置和独立域名。
 
 ## 协作跟踪
 
