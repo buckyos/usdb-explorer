@@ -379,8 +379,8 @@ def overview(payload, network):
     capabilities = payload.get("bitcoin_address_capabilities")
     if type(capabilities) is dict and type(capabilities.get("version")) is int and capabilities["version"] == 1:
         result["bitcoin_address_capabilities"] = dict(version=1, **{
-            name: capabilities.get(name) is True for name in
-            ("miner_passes", "balance", "balance_history", "transactions", "utxos", "mempool")})
+            name: capabilities.get(name) is True and (name != "balance_history" or capabilities.get("balance") is True)
+            for name in ("miner_passes", "balance", "balance_history", "transactions", "utxos", "mempool")})
     if type(payload.get("bitcoin_version")) is int and payload["bitcoin_version"] == 1:
         result["bitcoin_version"] = 1
         if type(payload.get("bitcoin_stats_version")) is int and payload["bitcoin_stats_version"] == 1:

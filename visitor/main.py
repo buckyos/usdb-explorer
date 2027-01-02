@@ -31,7 +31,8 @@ DETAILS = [
     (USDB + "blocks/", {"/economics": "economics"}, "ref"),
     (USDB + "passes/", {"": "pass", "/history": "history"}, "id"),
     (USDB + "bitcoin/blocks/", {"": "bitcoin"}, "ref"),
-    (USDB + "bitcoin/addresses/", {"/passes": "btc-owner"}, "address"),
+    (USDB + "bitcoin/addresses/", {"/passes": "btc-owner", "/balance": "btc-balance",
+                                  "/history": "btc-history"}, "address"),
 ]
 
 
@@ -91,7 +92,8 @@ class Visitor(BaseHTTPRequestHandler):
             data.pop("bitcoin_stats_version", None)
             caps = data.get("bitcoin_address_capabilities")
             if caps:
-                data["bitcoin_address_capabilities"] = dict(version=1, miner_passes=caps["miner_passes"])
+                data["bitcoin_address_capabilities"] = {
+                    key: caps[key] for key in ("version", "miner_passes", "balance", "balance_history")}
         return "application/json", encode(data)
 
     def do_GET(self):

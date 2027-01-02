@@ -121,7 +121,8 @@ async function sampleOverview(scope: ReadScope) {
   return {auth: session(data.client_session, scope.sourceId), head, headHash, time: decimal(chain.timestamp), status, indexed, indexedHash,
     addresses: addressCapabilities(data.bitcoin_address_capabilities),
     bitcoinAvailable: data.bitcoin_version === 1,
-    bitcoinStats: data.bitcoin_version === 1 && data.bitcoin_stats_version === 1, stable, committed, state, updated: timestamp(data.updated_at), anchors: summary(data.anchors, head, headHash)}
+    bitcoinStats: data.bitcoin_version === 1 && data.bitcoin_stats_version === 1, stable, committed, state, updated: timestamp(data.updated_at),
+    anchors: summary(data.anchors, head, headHash, indexed, indexedHash)}
 }
 export type Overview = Awaited<ReturnType<typeof sampleOverview>>
 
@@ -360,6 +361,7 @@ async function anchor(b: Block, scope: ReadScope, view: Overview) {
   const id = text(s.pass_id, /^[0-9a-f]{64}i\d+$/)
   check(passId(id) && typeof s.btc_anchor_age_blocks === "number")
   const age = decimal(s.btc_anchor_age_blocks, 32)
+  check(BigInt(b.height) > BigInt(age) && Number(age) <= 6650)
   const latest = view.anchors?.latest
   const indexed = latest?.hash === b.id ? latest : null
   if (indexed) {
@@ -375,7 +377,7 @@ async function anchor(b: Block, scope: ReadScope, view: Overview) {
   try {
     check(view.state === "ready", "INDEXER_NOT_READY")
     const pass = await minerPass(id, scope, ref)
-    if (indexed && view.anchors?.btcHash) check(pass.btcHash === view.anchors.btcHash, "STATE_CHANGED")
+    matchAnchor(view, Number(ref.height), pass.btcHash)
     profile = pass
   } catch (error) {
     issue = codeOf(error)
@@ -565,6 +567,7 @@ async function trends(scope: ReadScope, view: Overview) {
 export type TrendData = Awaited<ReturnType<typeof trends>>
 
 export type Page = {
+  single?: {block: Block, anchor: NonNullable<Page["anchor"]>},
   trends?: TrendData,
   accounts?: ReturnType<typeof accountPage>, calls?: InternalCall[], callSubject?: Detail,
   btcAddress?: AddressPage, bitcoin?: BitcoinPage, core?: CorePage, events?: Events,
@@ -615,7 +618,7 @@ export async function reconcileIndex(sample: Sample, blocks: Block[], scope: Rea
   return {view: {...view, indexed: latest.height, indexedHash: latest.id}, unsettled: false}
 }
 
-export async function load(route: string, view: Overview, scope: ReadScope): Promise<Page> {
+export async function load(route: string, view: Overview, scope: ReadScope, inspectLatest = false): Promise<Page> {
   const [path, page = "", ...extras] = route.split("?")
   check(!extras.length && (!route.includes("?") || page.length > 0), "INVALID_QUERY")
   if (path.startsWith("bitcoin/address/")) {
@@ -628,6 +631,21 @@ export async function load(route: string, view: Overview, scope: ReadScope): Pro
   }
   if (path === "" || path === "bitcoin") {
     check(!page, "INVALID_QUERY")
+    // Historical replay must be explicitly requested. Pin just one block from this sample.
+    if (path && inspectLatest && view.indexedHash && view.indexed !== "0") {
+      try {
+        const item = await detail("block", view.indexedHash, view, scope)
+        check(item.kind === "block" && item.height === view.indexed, "CHAIN_CONFLICT")
+        const result = await anchor(item, scope, view)
+        check(result)
+        check(result.issue !== "STATE_CHANGED", "STATE_CHANGED")
+        return {single: {block: item, anchor: result}}
+      } catch (error) {
+        const issue = codeOf(error)
+        if (fatal(issue) || issue === "STATE_CHANGED") throw error
+        return {issue}
+      }
+    }
     if (path || view.indexed === null) return {}
     const [blocks, txs] = await Promise.all([list("blocks", view, scope), list("transactions", view, scope)])
     return {...blocks, ...txs, next: undefined}
@@ -721,12 +739,17 @@ function indexedAnchor(raw: unknown) {
     snapshot: text(row.snapshot_id, digest), state: text(row.system_state_id, digest)}
 }
 
-function summary(raw: unknown, head: string, headHash: string) {
+function summary(raw: unknown, head: string, headHash: string, indexed: string | null, indexedHash: string | null) {
   if (raw == null) return null
   try {
-    const data = object(raw), status = text(data.status, /^(ready|backfilling)$/)
+    const data = object(raw)
+    if (data.status === "rechecking") return {status: "rechecking", latest: null, recent: [], tip: undefined,
+      btcHash: null, limit: null, updated: timestamp(data.updated_at)}
+    const status = text(data.status, /^(ready|backfilling)$/)
     const limit = coverage(data.coverage)
     check(BigInt(limit.through) <= BigInt(head) && (limit.through !== head || limit.hash === headHash))
+    check(limit.through !== "0" || limit.hash === identity.genesis_hash)
+    check(!indexedHash || (limit.through === indexed) === (limit.hash === indexedHash))
     const latest = limit.through !== "0" ? indexedAnchor(data.latest) : null
     check(!latest || (latest.n === limit.through && latest.hash === limit.hash))
     const recent: {btc: string, first: string, last: string}[] = []

@@ -17,6 +17,7 @@ import time
 from ingress_checks import direct_opener, ingress_targets
 from public_checks import fetch
 from public_config import bitcoin_source, read_json
+import node_discovery as discovery
 import server_snapshot as model
 import usdb_public as public
 
@@ -60,7 +61,7 @@ def site_info(config, identity, deployment):
             "features": features}
 
 
-def overview(config, identity):
+def overview(config, identity, *, capabilities=None):
     targets, _ = ingress_targets(config)
     target = next(t for t in targets if "connect_to" in t or t["name"] == "configured")
     opener = direct_opener(target["connect_to"]) if "connect_to" in target else None
@@ -72,6 +73,13 @@ def overview(config, identity):
             or network["btc_network"] != identity["btc_network_id"]
             or network["btc_index_origin_height"] != identity["btc_index_origin_height"]):
         raise ValueError("Overview identity mismatch")
+
+    if capabilities is not None:
+        raw = value.get("bitcoin_address_capabilities")
+        fields = ("miner_passes", "balance", "balance_history")
+        if (type(raw) is dict and type(raw.get("version")) is int and raw["version"] == 1
+                and all(type(raw.get(key)) is bool for key in fields)):
+            capabilities.update({key: raw[key] for key in fields})
 
     def height(block):
         if not re.fullmatch(r"[0-9]{1,16}", block["height"]) or not re.fullmatch(r"0x[0-9a-f]{64}", block["hash"]):
@@ -92,6 +100,30 @@ def overview(config, identity):
     covered = int(through) if isinstance(through, str) and re.fullmatch(r"[0-9]{1,16}", through) else None
     return {"anchors": status, "through": covered, "head": head, "indexed": indexed, "match": comparison, "indexer": indexer["status"],
             "btc_height": indexer.get("btc_height"), "btc_stable": indexer.get("btc_stable_height")}
+
+
+def bitcoin_reads(config, identity):
+    """Read readiness and BH commit only. No user address, historical replay or public egress."""
+    rpc = config["rpc"]
+    addresses = config.get("bitcoin_addresses", {})
+    url = addresses.get("balance_history_url")
+    result = dict(indexer="disabled", bh="disabled", stable=None, balance_floor=None, history_floor=None,
+                  enabled=dict(miner_passes=bool(addresses.get("miner_passes")),
+                               balance=bool(url), balance_history=bool(url)), gateway=None)
+    if rpc.get("indexer_url"):
+        try:
+            result["indexer"] = discovery.indexer(rpc["indexer_url"], identity,
+                                                   discovery.Transport(rpc["mode"], budget=6).auxiliary)["status"]
+        except discovery.ERRORS:
+            result["indexer"] = "unavailable"
+    if url:
+        try:
+            sample = discovery.balance_history(url, discovery.Transport(rpc["mode"], budget=6).auxiliary)
+            result.update(bh=sample["status"], stable=sample.get("height"),
+                          balance_floor=sample.get("balance_floor"), history_floor=sample.get("history_floor"))
+        except discovery.ERRORS:
+            result["bh"] = "unavailable"
+    return result
 
 
 def services(root, expected):
@@ -188,9 +220,14 @@ def collect(root, tool, *, expected_site=None):
     except ERRORS:
         return model.empty(tool, "invalid")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    capabilities = {}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        extra = None
+        if (config["network"] == discovery.NETWORK and (site["features"]["bh"]
+                or config.get("bitcoin_addresses", {}).get("miner_passes"))):
+            extra = pool.submit(bitcoin_reads, config, identity)
         tasks = [pool.submit(lambda: {"services": services(root, expected)}),
-                 pool.submit(probes, root), pool.submit(lambda: {"overview": overview(config, identity)}),
+                 pool.submit(probes, root), pool.submit(lambda: {"overview": overview(config, identity, capabilities=capabilities)}),
                  pool.submit(lambda: {"disk_free_bytes": shutil.disk_usage(root).free})]
         if site["features"]["esplora"]:
             tasks.append(pool.submit(lambda: {"esplora": esplora(root)}))
@@ -202,6 +239,15 @@ def collect(root, tool, *, expected_site=None):
             except ERRORS:
                 # Retain the other observations, never a failed provider's text.
                 continue
+        if extra:
+            try:
+                reads = extra.result()
+                if doc["overview"] and capabilities:
+                    reads["gateway"] = capabilities
+                doc = model.validate(dict(doc, schema_version=model.BITCOIN_VERSION, bitcoin_reads=reads))
+            except ERRORS:
+                # Never suppress lifecycle observations because an optional provider failed.
+                pass
     try:
         if public.verify(root) == deployment:
             doc["captured_at"] = int(time.time())

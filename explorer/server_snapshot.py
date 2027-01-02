@@ -12,6 +12,8 @@ import time
 from endpoint import endpoint
 
 VERSION = "usdb-explorer-server:v1"
+BITCOIN_VERSION = "usdb-explorer-server:v2"
+ACCEPT_BITCOIN = "X-Explorer-Accept-Bitcoin"
 LIMIT = 128 * 1024
 TTL = 120
 SERVICES = ("gateway", "backend", "frontend", "postgres", "redis", "proxy", "rpc-host", "rpc-relay", "faucet")
@@ -88,6 +90,26 @@ SCHEMA = {
 }
 
 
+BITCOIN = {
+    "indexer": ("passed", "syncing", "unavailable", "disabled"),
+    "bh": ("passed", "syncing", "limited", "unavailable", "disabled"),
+    "stable": optional(natural), "balance_floor": optional(natural), "history_floor": optional(natural),
+    "enabled": {key: lambda v: type(v) is bool for key in ("miner_passes", "balance", "balance_history")},
+    "gateway": optional({key: lambda v: type(v) is bool for key in ("miner_passes", "balance", "balance_history")}),
+}
+SCHEMA_V2 = dict(SCHEMA, schema_version=(BITCOIN_VERSION,), bitcoin_reads=BITCOIN)
+
+
+def project(doc, *, bitcoin):
+    """Only an updated paired reader may receive the extra observations."""
+    validate(doc)
+    if bitcoin or doc["schema_version"] == VERSION:
+        return doc
+    legacy = dict(doc, schema_version=VERSION)
+    del legacy["bitcoin_reads"]
+    return validate(legacy)
+
+
 def empty(tool, state):
     return {"schema_version": VERSION, "captured_at": int(time.time()), "tool": tool, "deployment": state,
             "site": None, "upstream": None, "paths": [], "services": [], "disk_free_bytes": None,
@@ -95,12 +117,26 @@ def empty(tool, state):
 
 
 def validate(doc):
-    if not matches(doc, SCHEMA) or doc["captured_at"] > time.time() + 5:
+    if not (matches(doc, SCHEMA) or matches(doc, SCHEMA_V2)) or doc["captured_at"] > time.time() + 5:
         raise ValueError("Invalid server snapshot")
     prepared = doc["deployment"] == "prepared"
     if prepared != bool(doc["site"]) or (not prepared and any(doc[k] for k in
             ("upstream", "paths", "services", "disk_free_bytes", "overview", "esplora", "faucet"))):
         raise ValueError("Inconsistent server deployment")
+    if "bitcoin_reads" in doc:
+        read = doc["bitcoin_reads"]
+        enabled = read["enabled"]
+        if (not prepared or enabled["balance"] != enabled["balance_history"]
+                or enabled["balance"] != doc["site"]["features"]["bh"]
+                or (enabled["miner_passes"] and not doc["site"]["features"]["indexer"])
+                or (read["bh"] == "disabled") == enabled["balance"]
+                or (read["indexer"] == "disabled") == doc["site"]["features"]["indexer"]
+                or any((read[key] is not None) != (read["bh"] in ("passed", "limited"))
+                       for key in ("stable", "balance_floor", "history_floor"))
+                or (read["stable"] is not None and (read["bh"] == "passed") !=
+                    (max(read["balance_floor"], read["history_floor"]) <= read["stable"]))
+                or (read["gateway"] is not None and not doc["overview"])):
+            raise ValueError("Inconsistent Bitcoin observations")
     for key in ("paths", "services"):
         if len({item["name"] for item in doc[key]}) != len(doc[key]):
             raise ValueError("Duplicate server observations")
@@ -138,6 +174,10 @@ def issues_for(doc):
             issues.append("indexer")
         if features["anchors"] and overview["anchors"] != "ready":
             issues.append("anchors")
+    reads = doc.get("bitcoin_reads")
+    if reads and (reads["bh"] not in ("disabled", "passed") or reads["indexer"] not in ("disabled", "passed")
+                  or (overview and (reads["gateway"] is None or reads["gateway"] != reads["enabled"]))):
+        issues.append("bitcoin_reads")
     if features["esplora"] and (not doc["esplora"] or doc["esplora"]["status"] != "OK"):
         issues.append("esplora")
     if features["faucet"] and (not doc["faucet"] or doc["faucet"]["status"] != "ready"

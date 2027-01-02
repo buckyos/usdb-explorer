@@ -6,15 +6,16 @@
 
 仅 `127.0.0.1` 的固定端口。`GET /api/server/v1/snapshot` 携带 `Authorization: Bearer <本次启动口令>`。同源加载的静态页面可以匿名打开，读取实际数据必须认证。不支持 URL 口令、Cookie、跨域访问、参数指定数据源或写接口。口令仅留在当前页面内存。演示进程无文件入口，允许额外路径 `/api/server/v1/snapshot/{healthy,degraded,stale,empty}`。
 
-成功返回 JSON 对象。`mode` 为 `live` 或 `demo`，`health` 为 `healthy`、`degraded`、`failed`、`unprepared`、`stale` 之一，`issues` 为稳定诊断代码数组，`snapshot` 为下面的 v1 对象。诊断下载使用同一份响应，不附加鉴权头、日志或环境信息。健康判断在每次请求时重算，不信任文件提供的总评。
+成功返回 JSON 对象。`mode` 为 `live` 或 `demo`，`health` 为 `healthy`、`degraded`、`failed`、`unprepared`、`stale` 之一，`issues` 为稳定诊断代码数组，`snapshot` 为下面的 v1 或 v2 对象。诊断下载使用同一份响应，不附加鉴权头、日志或环境信息。健康判断在每次请求时重算，不信任文件提供的总评。
 
 | 快照字段 | 类型和来源 |
 |---|---|
-| `schema_version`、`captured_at`、`tool` | `usdb-explorer-server:v1`、采集完成时的 Unix 秒、已验证工具版本 |
+| `schema_version`、`captured_at`、`tool` | `usdb-explorer-server:v1` 或 `usdb-explorer-server:v2`、采集完成时的 Unix 秒、已验证工具版本 |
 | `deployment`、`site` | `prepared / unprepared / invalid / changed`。已准备时带网络、链 ID、站点版本、访客 origin、接入模式、暴露范围、能力开关及内存预算。无效或切换中丢弃本批业务观察 |
 | `upstream`、`paths` | 上游状态、耗时、检查点、历史和追踪样本。各访问路径保留标签、总状态、RPC / API / canonical、耗时毫秒和首个白名单错误类别，跳过与失败分开 |
 | `services`、`disk_free_bytes` | 期望服务的容器状态、健康信号，以及部署目录所在分区可用字节，不推断数据卷容量 |
 | `overview` | 同一公开概览中的链高、Blockscout 高度、同高哈希比较、双链关联覆盖高度和 Indexer 信号。核对网络、创世与链 ID 后才能展示。检查点另列 |
+| `bitcoin_reads` | 仅 v2。Indexer、BH 上游检查结果，BH 稳定高度和两个起始高度，以及 `enabled`、`gateway` 各自的持证、余额和历史开关。缺少可信的能力声明时 `gateway` 为 null。无地址、上游 URL、脚本哈希和原始提交 |
 | `esplora` | 已配置的地址索引来源，保留网络和链头检查结果及通过检查的 BTC 高度。未与 Core 交叉核验 |
 | `faucet` | 可选的链上余额、策略和最多五笔领取的时间、状态与金额。金额为十进制字符串 |
 
@@ -58,7 +59,7 @@
 | 站点接口 | 认证和响应 |
 |---|---|
 | `POST /explorer-server/v1/claim` | 单向 TLS、一次性邀请、profile 摘要、CSR，最多 4096 字节。签发客户端证书，进入待审批状态 |
-| `GET /explorer-server/v1/snapshot` | 双向 TLS、已登记客户端证书。返回授权状态，仅有效且已批准时附带新鲜的 v1 快照。Worker 再次校验并生成 report |
+| `GET /explorer-server/v1/snapshot` | 双向 TLS、已登记客户端证书。返回授权状态，仅有效且已批准时附带新鲜的快照。携带唯一的 `X-Explorer-Accept-Bitcoin: usdb-explorer-server:v2` 请求头时允许 v2，否则在验证采集证明后移除新增字段，返回 v1。Worker 再次校验并生成 report |
 | `POST /explorer-server/v1/disconnect` | 双向 TLS，按证书定位并撤销自身授权，请求无正文 |
 
 站点每次读取都核对授权期限和快照时效。缺失、损坏、超期时不返回历史快照。运行流程、审批和轮换见[配对指南](server-pairing.md)。

@@ -1,7 +1,7 @@
 import {useState} from "react"
 import {ArrowRight, ArrowRightLeft, Bitcoin, Box, Boxes, CheckCircle2, Link2, Search} from "lucide-react"
 import {activeNetwork} from "./networks"
-import {bitcoinRef, hash, height, passId, type Overview} from "./read"
+import {bitcoinRef, hash, height, passId, snapshotPath, type BitcoinPage, type Page, type Overview} from "./read"
 import {type CorePage} from "./bitcoin-read"
 import {digest} from "./read-common"
 import {submitSearch} from "./navigation"
@@ -70,19 +70,110 @@ export function BlockLookup({txid}: {txid: string}) {
   </div>
 }
 
-function Relations({view}: {view: Overview}) {
+type AnchorRow = BitcoinPage["items"][number]
+export const anchorPassLink = (row: AnchorRow, btcHash: string) =>
+  prefix + "pass/" + row.id + "/" + snapshotPath({...row, height:row.btc, btcHash})
+
+function distance(btc: string, stable: string | null) {
+  if (!stable) return "BH 稳定高度未知"
+  const diff = Number(stable) - Number(btc)
+  return diff === 0 ? "与 BH 稳定高度相同" : (diff > 0 ? "低于" : "高于") + " BH 稳定高度 " + num(Math.abs(diff)) + " 块"
+}
+
+type RelationProps = {view: Overview, page: Page, inspect: () => void, message: (code: string) => string}
+function SingleAnchor({view, page, inspect, message}: RelationProps) {
+  const {indexed, indexedHash, anchors, stable} = view
+  const {single, issue} = page
+  const a = single?.anchor, row = anchors?.latest
+  const btc = a?.height ?? row?.btc
+  const usdb = single?.block.height ?? row?.n
+  const hash = single?.block.id ?? row?.hash
+  const id = a?.id ?? row?.id
+  const age = a?.age ?? row?.age
+  const btcHash = a ? a.profile?.btcHash : anchors?.btcHash
+  const pass = a?.profile ? prefix + "pass/" + a.id + "/" + snapshotPath(a.profile) :
+    !a && row && btcHash ? anchorPassLink(row, btcHash) : null
+  const sampledAt = single ? view.updated : anchors?.updated
+  const current = hash && hash === indexedHash
+  return <Panel label={<><Link2/>{single ? "单块核对结果" : row ? "索引内最近锚点" : "单块锚点"}</>}
+    extra={sampledAt && date(sampledAt)}>
+    {issue && <p className="warning" role="alert">单块核对失败。{message(issue)}</p>}
+    {btc && usdb && hash && id && age ? <>
+      <div className="anchor-path">
+        <div><span>BTC 引用高度</span><strong>{anchors?.limit && btcHash ?
+          <a href={btcLink(btcHash)}>#{format(btc)}</a> : "#"+format(btc)}</strong></div>
+        <Link2 aria-hidden="true"/>
+        <div><span>USDB 出块</span><strong><a href={anchorLink(hash)}>#{format(usdb)}</a></strong></div>
+      </div>
+      <div className="btc-evidence">
+        <span>{distance(btc, stable)}</span>
+        <span className={btcHash ? "pill" : "warn"}>{btcHash ? "已核对 BTC 历史状态" : "BTC 历史状态待核对"}</span>
+      </div>
+      <div className="row btc-pass">
+        <div>出块矿工证<small>{age === "0" ? "首次使用该锚点" : "复用该锚点 " + format(age) + " 块"}</small></div>
+        <div>{pass ? <a href={pass} title={id}>{short(id)} <ArrowRight/></a> : short(id)}
+          <small><a href={anchorLink(hash)}>查看锚点详情</a></small></div>
+      </div>
+      {a?.issue && <p className="warning">{message(a.issue)}</p>}
+      {a?.profile?.ownerVerified && a.profile.owner && <div className="btc-evidence">
+        <span>持有人</span><BitcoinParty value={a.profile.owner} pin={snapshotPath(a.profile)}/>
+      </div>}
+    </> : <p className="coverage">选择已索引的 USDB 区块，核对其引用的 Bitcoin 高度和出块矿工证。</p>}
+    {single ? <p className="coverage">已固定本次结果。刷新后返回自动更新。</p> :
+      indexedHash && indexed && indexed !== "0" ? <div className="bridge">
+        <a href={blockLink(indexedHash)}>USDB #{format(indexed)}</a>
+        <button onClick={inspect}>{current ? "核对本块报告" : "核对最新已索引区块"} <ArrowRight/></button>
+      </div> : <p className="coverage">{indexed === "0" ? "创世块没有锚点。" : "等待 USDB 区块索引。"}</p>}
+  </Panel>
+}
+
+export function BitcoinRelations(props: RelationProps) {
+  const {view} = props
+  const {anchors, stable, committed, addresses} = view
+  return <>
+    <section className="btc-stats" aria-label="双链数据范围">
+      <div><small>USDB 链头</small><b>#{format(view.head)}</b></div>
+      <div><small>Bitcoin 链头</small><b>{anchors?.tip ? <a href={btcLink(anchors.tip.hash)}>#{format(anchors.tip.n)}</a> : "未提供"}</b></div>
+      <div><small>BH 稳定高度</small><b>{stable ? "#"+format(stable) : "未知"}</b></div>
+      <div><small>矿工证索引</small><b>{committed ? "#"+format(committed) : "未知"}</b></div>
+    </section>
+    <div className="btc-feed btc-relations">
+      <div>
+        <SingleAnchor {...props}/>
+        <Panel label="BTC 地址查询" extra={<a href={prefix+"passes"}>矿工证中心 <ArrowRight/></a>}>
+          <p className="coverage">在上方搜索主网地址，或从矿工证进入已核对的持有人地址。</p>
+          <div className="btc-options">
+            <span>地址持证<b>{!addresses.passes ? "未提供" : view.state === "ready" ? "按快照查询" : "索引未就绪"}</b></span>
+            <span>稳定余额<b>{addresses.balance ? "按 BH 快照" : "未提供"}</b></span>
+            <span>区块净变化<b>{addresses.history ? "144 / 1008 块" : "未提供"}</b></span>
+          </div>
+          <small>可查范围以地址页的实际快照为准。BH 稳定高度与 Bitcoin 链头可能不同。</small>
+        </Panel>
+      </div>
+      <Relations view={view} compact/>
+    </div>
+  </>
+}
+
+function Relations({view, compact}: {view: Overview, compact?: boolean}) {
   const {anchors} = view
-  return <Panel label={<><Link2/>最近引用的 BTC 高度</>} extra={activeNetwork.name}>
-    {anchors?.limit ? <p className="coverage">已覆盖 USDB 创世至 #{format(anchors.limit.through)}
-      {anchors.limit.through !== view.head && "，尚未覆盖链头"}。</p> :
-      <p className="coverage">{anchors ? "双链索引暂时不可用。" : "此来源未启用双链索引。"}</p>}
+  const limit = anchors?.limit
+  const complete = limit && anchors.status === "ready" && limit.through === view.head && limit.through === limit.head
+  const label = !anchors ? "未启用" : anchors.status === "rechecking" ? "重新核对中" :
+    !limit ? "暂不可用" : complete ? "已追上" : "回填中"
+  return <Panel label={<><Link2/>最近引用的 BTC 高度</>} extra={<span className={complete ? "pill" : "warn"}>{label}</span>}>
+    {limit ? <p className="coverage">{limit.through === "0" ? "目前仅覆盖 USDB 创世块。" :
+      "已覆盖 USDB 创世至 #" + format(limit.through) + "。"}
+      {!complete && "未覆盖的区块仍可能有引用。"}
+      {!anchors.recent.length && "暂无可展示的分组。"}</p> :
+      <p className="coverage">{anchors ? "双链索引正在重新核对或暂时不可用。" : "此来源未启用双链索引。"}仍可按 USDB 区块核对单个锚点。</p>}
     {anchors?.recent.map(span => <div className="row" key={span.btc}>
-      <div><a href={btcLink(span.btc)}>BTC #{format(span.btc)} <ArrowRight/></a>
+      <div><a href={btcLink(span.btc === anchors.latest?.btc && anchors.btcHash ? anchors.btcHash : span.btc)}>BTC #{format(span.btc)} <ArrowRight/></a>
         <small>USDB #{format(span.first)} – #{format(span.last)}</small></div>
       <div>{format(String(BigInt(span.last) - BigInt(span.first) + 1n))} 个区块
         <small><a href={blockLink(span.last)}>查看末次引用</a></small></div>
     </div>)}
-    {view.indexedHash && <div className="bridge">
+    {!compact && view.indexedHash && <div className="bridge">
       <a href={anchorLink(view.indexedHash)}>核对 USDB #{format(view.indexed!)} 锚点 <ArrowRight/></a>
     </div>}
   </Panel>

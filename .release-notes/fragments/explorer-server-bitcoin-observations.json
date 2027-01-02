@@ -1,0 +1,21 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-server-bitcoin-observations",
+  "type": "added",
+  "scopes": ["explorer", "deployment", "documentation", "testing"],
+  "summary": "Explorer Server 分层显示 Bitcoin 上游、站点配置和 Gateway 的地址读取能力",
+  "details": [
+    "开启地址持证或 BH 后，采集器核对 Indexer 就绪情况及已配置的 BH 稳定提交和可查询边界。定期采样不读取用户地址，也不向公网发送探测请求。",
+    "私有管理页面区分地址持证、稳定余额和区块净变化。站点与能力声明不一致时提示复查，外部访客入口保持未验证。配对端按请求协商额外观察字段，旧 Worker 仍读取原有 v1 投影。"
+  ],
+  "operator_actions": [
+    "要查看新增观察项，请保留站点绑定，先更新站点读取服务和采集器，再用原 profile 升级私有 Explorer Server App 到 0.1.3。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}

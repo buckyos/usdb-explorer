@@ -32,7 +32,7 @@ export function addressCapabilities(value: unknown) {
   const caps = value as RecordData | undefined
   const enabled = caps?.version === 1
   return {passes: enabled && caps.miner_passes === true, balance: enabled && caps.balance === true,
-    history: enabled && caps.balance_history === true, transactions:enabled && caps.transactions === true,
+    history: enabled && caps.balance === true && caps.balance_history === true, transactions:enabled && caps.transactions === true,
     utxos:enabled && caps.utxos === true, mempool:enabled && caps.mempool === true}
 }
 

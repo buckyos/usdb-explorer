@@ -12,9 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-KIT = ROOT / "explorer"
-sys.path.insert(0, str(KIT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "explorer"))
 import server_collector as collector
 import server_snapshot as model
 from server_console import API
@@ -23,6 +21,8 @@ import usdb_public as public
 from common.public_services import rpc_server
 from common.server_console import console, Gateway
 
+ROOT = Path(__file__).resolve().parents[1]
+KIT = ROOT / "explorer"
 TOKEN = "temporary-test-password"
 
 
@@ -146,6 +146,51 @@ class CollectorTests(Isolated):
                 self.assertIsNone(doc["site"])
         (self.state/"compose.json").write_text("{}")
         self.assertEqual(collector.collect(self.state, "development")["deployment"], "invalid")
+
+    def test_distinct_readiness_configuration_and_gateway(self):
+        self.config["bitcoin_addresses"] = {"miner_passes": True, "balance_history_url":"http://127.0.0.1:28010"}
+        self.prepare()
+        raw = Gateway(self.identity).api("/api/usdb/v1/overview")
+        raw["indexer"] = dict(status="ready")
+        flags = dict(miner_passes=True, balance=True, balance_history=True)
+        raw["bitcoin_address_capabilities"] = dict(flags, version=1, private="NEVER_FORWARD")
+        bh = dict(status="passed", height=981000, history_floor=980001, balance_floor=980000,
+                  _stable_hash="NEVER_FORWARD")
+        with (patch.object(collector, "fetch", return_value=raw),
+              patch.object(collector, "observe", side_effect=ValueError("missing")),
+              patch.object(collector.discovery, "indexer", return_value=dict(status="passed")),
+              patch.object(collector.discovery, "balance_history", return_value=bh) as probe):
+            doc = collector.collect(self.state, "development")
+            self.assertEqual(doc["schema_version"], model.BITCOIN_VERSION)
+            self.assertNotIn("NEVER_FORWARD", json.dumps(doc))
+            self.assertEqual(doc["bitcoin_reads"]["stable"], 981000)
+            self.assertEqual(doc["bitcoin_reads"]["gateway"], flags)
+            self.assertNotIn("bitcoin_reads", model.issues_for(doc))
+            legacy = model.project(doc, bitcoin=False)
+            self.assertEqual(model.validate(legacy)["schema_version"], model.VERSION)
+            self.assertNotIn("bitcoin_reads", legacy)
+            with self.assertRaises(ValueError):
+                model.validate(dict(legacy, bitcoin_reads=doc["bitcoin_reads"]))
+            with self.assertRaises(ValueError):
+                model.validate(dict(doc, bitcoin_reads=dict(doc["bitcoin_reads"], address="not allowed")))
+            invalid = dict(doc["bitcoin_reads"], history_floor=981001)
+            with self.assertRaises(ValueError):
+                model.validate(dict(doc, bitcoin_reads=invalid))
+            limited = model.validate(dict(doc, bitcoin_reads=dict(invalid, bh="limited")))
+            self.assertIn("bitcoin_reads", model.issues_for(limited))
+            raw["bitcoin_address_capabilities"]["balance"] = False
+            mismatch = collector.collect(self.state, "development")
+            self.assertIn("bitcoin_reads", model.issues_for(mismatch))
+            self.assertTrue(mismatch["bitcoin_reads"]["enabled"]["balance"])
+            probe.side_effect = ValueError("NEVER_FORWARD")
+            raw["bitcoin_address_capabilities"]["balance"] = 1
+            missing = collector.collect(self.state, "development")
+            self.assertIsNone(missing["bitcoin_reads"]["gateway"])
+            self.assertEqual(missing["bitcoin_reads"]["bh"], "unavailable")
+            self.assertIsNone(missing["bitcoin_reads"]["stable"])
+            self.assertIn("bitcoin_reads", model.issues_for(missing))
+            self.assertIsNotNone(missing["overview"])
+            self.assertNotIn("NEVER_FORWARD", json.dumps(missing))
 
     def test_optional_source_and_anchor_diagnostics(self):
         raw = Gateway(self.identity).api("/api/usdb/v1/overview")
@@ -294,6 +339,10 @@ class BrowserTests(Isolated):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"),route)
                     if route == "data":
                         self.assertTrue(page.locator(".services .scroll").evaluate("el=>el.scrollWidth <= el.clientWidth"))
+                        expect(page.locator("main")).to_contain_text("访客入口未验证")
+                        page.locator('[data-help="data.reads"]').click()
+                        expect(page.locator("#help")).to_contain_text("访客网站独立")
+                        page.click("#dismiss")
                         page.locator('[data-help="service.health"]').click()
                         expect(page.locator("#help")).to_contain_text("Docker")
                         self.shot(page,"help-mobile")
@@ -321,6 +370,27 @@ class BrowserTests(Isolated):
                 page.locator('[data-help="node.bh"]').click()
                 page.evaluate("location.hash = 'system'")
                 expect(page.locator("#help")).to_be_hidden()
+                flags = dict(miner_passes=True, balance=True, balance_history=True)
+                reads = dict(indexer="passed", bh="passed", stable=964279, balance_floor=963800,
+                             history_floor=963801, enabled=flags, gateway=dict(flags, balance_history=False))
+                live = dict(sample("healthy"), schema_version=model.BITCOIN_VERSION, bitcoin_reads=reads)
+                model.write_snapshot(self.path, live)
+                page.locator('nav a[href="#overview"]').click()
+                page.click("#refresh")
+                expect(page.locator(".hero")).to_contain_text("部分服务")
+                page.locator('nav a[href="#data"]').click()
+                expect(page.locator("tr").filter(has_text="区块净变化")).to_contain_text("未声明")
+                expect(page.locator("tr").filter(has_text="稳定余额")).to_contain_text("已声明")
+                for text in ("963,800", "963,801", "访客入口未验证"):
+                    expect(page.locator("main")).to_contain_text(text)
+                reads["gateway"] = flags
+                model.write_snapshot(self.path, live)
+                page.click("#refresh")
+                expect(page.locator("tr").filter(has_text="区块净变化")).to_contain_text("已声明")
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                self.shot(page, "bitcoin-reads")
+                page.locator('nav a[href="#overview"]').click()
+                expect(page.locator(".hero")).to_contain_text("站点运行正常")
                 page.locator('nav a[href="#system"]').click()
                 with page.expect_download() as download:
                     page.click("#download")

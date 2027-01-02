@@ -183,7 +183,7 @@ class Reader:
             record("claimed", key)
             return dict(id=key, certificate=cert, expires=row["expires"], hours=row["hours"])
 
-    def access(self, cert, disconnect=False):
+    def access(self, cert, disconnect=False, *, bitcoin=False):
         check(cert, "CERTIFICATE_REQUIRED", 401)
         proof = digest(cert)
         with self.transaction() as (_, rows, _, record):
@@ -204,7 +204,7 @@ class Reader:
                 except (OSError, ValueError, TypeError, KeyError, RecursionError):
                     raise Refused("SNAPSHOT_UNAVAILABLE", 503) from None
                 check(int(time.time()) < row["expires"], "GRANT_INVALID", 403)
-                result["snapshot"] = doc
+                result["snapshot"] = model.project(doc, bitcoin=bitcoin)
                 record("snapshot", key)
             return result
 
@@ -248,7 +248,8 @@ class Route(BaseHTTPRequestHandler):
             else:
                 check(self.headers.get_all("Content-Length", ["0"]) == ["0"])
                 check((self.command, self.path) in (("GET", link.READ), ("POST", link.LEAVE)), "NOT_FOUND", 404)
-                value = service.access(self.connection.getpeercert(binary_form=True), self.path == link.LEAVE)
+                value = service.access(self.connection.getpeercert(binary_form=True), self.path == link.LEAVE,
+                                       bitcoin=self.headers.get_all(model.ACCEPT_BITCOIN) == [model.BITCOIN_VERSION])
         except Refused as error:
             code, value = error.status, {"error": error.code}
         except FAILURES:

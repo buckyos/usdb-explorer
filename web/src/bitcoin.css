@@ -75,3 +75,21 @@
 @media (max-width: 490px) {
   .btc-lookup form button.primary { padding-inline: 8px; font-size: 12px }
 }
+
+.btc-relations { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) }
+.btc-relations .panel { padding-bottom: 16px }
+.btc-relations .panel + .panel { margin-top: 18px }
+.btc-relations .section, .btc-relations .bridge { flex-wrap: wrap }
+.btc-relations .anchor-path a { color: inherit }
+.btc-relations .btc-pass div:last-child { max-width: 54% }
+.btc-evidence, .btc-options {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 6px 12px; flex-wrap: wrap; font-size: 13px; margin-bottom: 12px
+}
+.btc-relations .btc-party { min-width: 0; flex-wrap: wrap }
+.btc-options { background: var(--paper); border-radius: 12px; padding: 14px; color: var(--muted) }
+.btc-address .btc-options { padding: 0 8px; margin: 0 }
+.btc-options b { display: block; color: var(--ink); font-size: 14px }
+@media (max-width: 810px) {
+  .btc-relations { grid-template-columns: minmax(0, 1fr) }
+}

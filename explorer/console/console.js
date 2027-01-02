@@ -35,6 +35,7 @@ const issues = {
   index_gap: ["链头与索引高度差较大或索引高度缺失。", "data"],
   indexer: ["USDB Indexer 尚未就绪。", "node"],
   anchors: ["双链关联索引尚未就绪。", "data"],
+  bitcoin_reads: ["Bitcoin 上游或本站地址查询能力需要核对。", "data"],
   esplora: ["可选 Esplora 来源检查未通过。", "data"],
   faucet: ["水龙头状态或链上余额需要核对。", "faucet"],
   stale: ["采集已超过两分钟。以下为历史数据，请检查采集进程。", "system"],
@@ -50,7 +51,7 @@ const states = {
   OK:["通过","good"], TIP_CHANGED:["链头变化","warn"], ESPLORA_WRONG_NETWORK:["网络不符","bad"],
   backfilling:["回填中","warn"], rechecking:["复核中","warn"],
   healthy:["健康","good"], unhealthy:["不健康","bad"], starting:["启动中","warn"], none:["未设探针"],
-  ready:["就绪","good"], syncing:["同步中","warn"], unavailable:["不可用","bad"],
+  limited:["范围受限","warn"], disabled:["未接入"], ready:["就绪","good"], syncing:["同步中","warn"], unavailable:["不可用","bad"],
   INSUFFICIENT_FUNDS:["余额不足","warn"], DAILY_BUDGET_EXHAUSTED:["预算用完","warn"], STARTING:["启动中","warn"],
   queued:["排队中"], pending:["已提交"], confirming:["确认中"], confirmed:["已确认","good"], failed:["失败","bad"],
 };
@@ -127,7 +128,7 @@ function topology(site) {
 }
 
 const optionalSource = active => active ? pill("已设来源","info") : pill("本站未接入 · 可选");
-function connections({site, upstream:u, overview:o}) {
+function connections({site, upstream:u, overview:o, bitcoin_reads:btc}) {
   const f = site.features;
   const legacy = /^v?0\.2\.15$/.test(site.release) && !f.bitcoin && !f.bh;
   return topology(site) + pair(card("USDB 上游",list([
@@ -142,8 +143,10 @@ function connections({site, upstream:u, overview:o}) {
       [fieldLabel("USDB Indexer","node.indexer"),optionalSource(f.indexer)],
       ["Indexer 状态",f.indexer ? state(o?.indexer) : "—"],["BTC 索引高度",num(o?.btc_height)],
       ["BTC 稳定高度",num(o?.btc_stable)],[fieldLabel("Bitcoin Core","node.bitcoin"),optionalSource(f.bitcoin)],
-      [fieldLabel("余额历史 BH","node.bh"),optionalSource(f.bh)]]) +
+      [fieldLabel("余额历史 BH","node.bh"),optionalSource(f.bh)],
+      ...(btc ? [["BH 读取检查",state(btc.bh)],["BH 稳定高度",num(btc.stable)]] : [])]) +
       hint("BTC 高度来自 Indexer。" + (legacy ? "站点 0.2.15 尚不支持直连 Core 和 BH。需要这两项能力时，请先升级站点。" :
+        btc ? "Core 仅显示配置。BH 另核对稳定块与提交，查询范围见数据服务。" :
         "Core 和 BH 仅显示站点是否设置了来源，本次未单独检测。"))));
 }
 
@@ -182,9 +185,24 @@ function serviceTable(doc) {
     rows.length ? pill(`探针覆盖 ${covered} / ${rows.length}`,"info") : "");
 }
 
+function bitcoinCoverage({site, overview:o, bitcoin_reads:btc}) {
+  const f = site.features;
+  const present = flag => flag == null ? pill("未报告") : flag ? pill("已接入","info") : pill("未接入");
+  const advertised = flag => flag == null ? pill("未验证") : flag ? pill("已声明","good") : pill("未声明");
+  const rows = [["双链关联",state(btc?.indexer || o?.indexer),present(f.anchors),state(o?.anchors)],
+    ["地址持证",state(btc?.indexer),present(btc?.enabled.miner_passes),advertised(btc?.gateway?.miner_passes)],
+    ["稳定余额",state(btc?.bh),present(f.bh),advertised(btc?.gateway?.balance)],
+    ["区块净变化",state(btc?.bh),present(f.bh),advertised(btc?.gateway?.balance_history)]];
+  const bounds = btc?.stable == null ? "" : list([["BH 稳定高度",num(btc.stable)],
+    ["余额起始高度",num(btc.balance_floor)],["历史起始高度",num(btc.history_floor)]]);
+  return card(fieldLabel("Bitcoin 读取范围","data.reads"),
+    table(["功能","上游检查","本站配置","本站网关"],rows) + bounds +
+    hint("访客入口未验证。公开网站可以只开放部分能力，请在外部客户端核对。上游检查不会查询个人地址。"));
+}
+
 function dataPage(doc) {
   const {site, overview:o, esplora:e} = doc;
-  return serviceTable(doc) + pair(card("Blockscout 索引",list([["USDB 链头",num(o?.head)],["可查询高度",num(o?.indexed)],
+  return serviceTable(doc) + bitcoinCoverage(doc) + pair(card("Blockscout 索引",list([["USDB 链头",num(o?.head)],["可查询高度",num(o?.indexed)],
       [fieldLabel("区块哈希","data.match"),({equal:"同高一致", mismatch:"同高不一致",different_heights:"高度不同，未比较"})[o?.match] || "—"]])),
     card("扩展能力",list([[fieldLabel("双链关联","data.anchors"),site.features.anchors ? state(o?.anchors) : pill("未启用 · 可选")],
       ["关联覆盖至 USDB 高度",num(o?.through)],[fieldLabel("Esplora 来源","data.esplora"),site.features.esplora ? state(e?.status) : optionalSource(false)],

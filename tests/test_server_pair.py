@@ -135,6 +135,21 @@ class PolicyTests(unittest.TestCase):
 
 
 class IntegrationTests(Paired):
+    def test_bitcoin_extension_is_negotiated_after_authentication(self):
+        self.approve(self.claim())
+        flags = dict(miner_passes=True, balance=True, balance_history=True)
+        reads = dict(indexer="passed", bh="passed", stable=964279, balance_floor=963800, history_floor=963801,
+                     enabled=flags, gateway=flags)
+        extended = dict(self.doc, schema_version=pair.model.BITCOIN_VERSION, bitcoin_reads=reads)
+        pair.model.write_snapshot(self.snapshot, extended)
+        self.assertEqual(self.request()["report"]["snapshot"], extended)
+        row = self.app.connection.load()
+        der = ssl.PEM_cert_to_DER_cert(row["certificate"])
+        self.assertEqual(self.reader.access(der)["snapshot"], self.doc)
+        self.assertEqual(self.reader.access(der, bitcoin=True)["snapshot"], extended)
+        self.reader.validate_sample = lambda raw: self.assertEqual(raw, extended)
+        self.assertEqual(self.reader.access(der)["snapshot"], self.doc)
+
     def test_pair_reboot_revoke_and_repair(self):
         pending = self.claim()
         self.assertEqual(self.reader.admin("list")["grants"][0]["fingerprint"], pending["fingerprint"])

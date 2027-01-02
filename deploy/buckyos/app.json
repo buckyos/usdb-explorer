@@ -2,7 +2,7 @@
   "schema_version": 1,
   "did": "did:bns:usdbexplorer.alice",
   "name": "usdbexplorer",
-  "version": "0.9.10",
+  "version": "0.9.11",
   "owner": "did:bns:alice",
   "author": "did:bns:alice",
   "show_name": "USDB Explorer",

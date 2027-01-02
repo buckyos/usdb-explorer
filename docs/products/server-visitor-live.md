@@ -2,7 +2,7 @@
 
 [开发计划](roadmap.md) · [隔离演练](server-visitor-preview.md) · [管理端配对](server-pairing.md) · [个人浏览器](../client/README.md)
 
-后续分两条线跟踪。[独立域名与公网直连](visitor-domains.md)待管理员确认，[Bitcoin 数据接入](r32-bitcoin-and-ord.md)复用已上线的访客子域。以下验收范围限定为访客包 0.1.0。
+后续分两条线跟踪。[独立域名与公网直连](visitor-domains.md)待管理员确认，[Bitcoin 数据接入](r32-bitcoin-and-ord.md)复用已上线的访客子域。首次安装记录对应 0.1.0。访客包 0.1.1 的[升级验收](r32-bitcoin-and-ord.md#首阶段实现和联调)增加了稳定余额和历史。
 
 ## 对外开放什么
 
@@ -18,7 +18,7 @@
 ```
 
 - 网关负责外部证书、域名分配和应用访问策略。访客应用只接受预期 Host 和单个 HTTPS 协议标记。站点健康检查使用 GET，不能用 HEAD 替代。
-- [访客处理程序](../../visitor/main.py)只提供根页面、构建时确定的资源和指定 GET 操作。路径、选择器与分页参数必须能按[个人 Worker 的协议](../../worker/source.py)完整还原。只读客户端重新构造请求，检查测试网身份并按字段输出。访客提交的 Cookie、身份头和地址不会转发给站点。
+- [访客处理程序](../../visitor/main.py)只提供根页面、构建时确定的资源和指定 GET 操作。路径、选择器与分页参数必须能按[个人 Worker 的协议](../../worker/source.py)完整还原。只读客户端重新构造请求，检查测试网身份并按字段输出。访客 Cookie、身份头和来源 IP 不转发给站点。用户主动查询的 BTC 地址会作为只读操作参数传给固定站点。
 - 不公开原站配置、钱包网络元数据、RPC、领取、管理、任意代理或通用 Bitcoin Core 查询。分享地址固定使用访客域名。即使上游支持更多能力，访客端仍按实际开放范围声明能力。
 - 当前试用版共享 8 个并发连接名额，满时返回 503。API 共用 24 次突发额度，每秒补充 4 次，耗尽返回 429。静态资源不消耗 API 额度。多人使用前要评估网关限流、公平性和站点负载。
 - 公网使用 HTTPS。首次联调显式选用受信 LAN 内的明文 HTTP，站点读取内容在该段没有传输加密或服务端身份保证。正式运行前改用可验证证书的上游或受保护的专用链路。
@@ -52,7 +52,15 @@ python3 -B deploy/buckyos-visitor/stage.py \
 
 ```sh
 python3 -B tests/check_visitor.py --zone alice.example.org
+# For guest 0.1.1 with anchors, owner lookup and BH enabled
+python3 -B tests/check_visitor.py --zone alice.example.org --bitcoin
+# After the initial anchor backfill, includes the same Bitcoin checks
+python3 -B tests/check_visitor.py --zone alice.example.org --require-anchor-tip
 ```
+
+加 `--bitcoin` 时，从公开候选中核对一张证和同一快照的持证首页，按 BH 独立稳定提交验证 144、1008 块两个窗口。若有已核验锚点则按哈希反查一页。`reverse=pending` 代表尚无反查证据，`moved` 表示新增引用使样本移到下一页。只有 `verified` 表示反查找到了完全一致的区块记录。脚本不输出地址、证号和余额。
+
+加 `--require-anchor-tip` 时还要求锚点索引处于 `ready`、覆盖至本轮采样链头且距网站概览链头不超过一块。脚本按区块哈希独立读取一次经济报告，逐项核对区块、父哈希、BTC 高度、复用年龄、矿工证和快照标识。回填未完成、缺少绑定、反查样本翻页或数据冲突都会返回失败。此项只验证覆盖范围和一个样本，不能替代所有历史绑定或共识验证。
 
 [验收脚本](../../tests/check_visitor.py)验证首页和分享域名，检查受限路径与额外参数，再用真实个人 Worker、独立的临时资料目录和合成的其他 Zone 身份测试来源、设为默认并读取数据，最后恢复默认并移除测试来源。成功时只打印高度、能力与列表数量。链头前进时索引可能短暂落后一块，按同高哈希判定，不能仅比较两次请求的高度。趋势和锚点索引为可选项。
 

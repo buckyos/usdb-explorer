@@ -44,7 +44,8 @@ def remote(profile, path, *, client=None, body=None):
     conn = http.client.HTTPSConnection(profile["host"], profile["port"], timeout=4, context=ctx)
     try:
         conn.request("GET" if path == link.READ else "POST", path, body=link.encode(body) if body else None,
-                     headers={"Content-Type":"application/json"} if body else {})
+                     headers=({model.ACCEPT_BITCOIN: model.BITCOIN_VERSION} if path == link.READ
+                              else {"Content-Type":"application/json"} if body else {}))
         reply = conn.getresponse()
         data = reply.read(model.LIMIT + 4097)
         require(len(data) <= model.LIMIT + 4096)

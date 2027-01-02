@@ -94,6 +94,12 @@ export function BitcoinAddress({page, view, route, message}: {page: AddressPage,
           <p>{point.error ? message(point.error) : "当前来源未提供稳定余额。"}</p>}
       </div>
     </section>
+    {balance && <div className="btc-options" aria-label="余额覆盖范围">
+      <span>余额可查范围<b>#{num(balance.floor)} – #{num(balance.n)}</b></span>
+      <span>历史可查范围<b>{balance.historyFloor > balance.n ? "等待历史数据" :
+        !view.addresses.history ? "未提供" : "#"+num(balance.historyFloor)+" – #"+num(balance.n)}</b></span>
+      <span>持证快照<b>{owner ? "#"+format(owner.height) : "未核对"}</b></span>
+    </div>}
     {!!page.enabled.length && <BitcoinActivity key={[page.source,address,...page.enabled].join(":")} page={page}
       core={view.bitcoinAvailable} message={message}/>}
     <div className="btc-address-panels">

@@ -2,7 +2,7 @@
 
 [产品边界](explorer-server.md) · [管理服务架构](server-architecture.md) · [接口](server-api.md) · [开发计划](roadmap.md)
 
-`usdbexplorerserver` 是面向站点运营者的独立私有 App。一个包固定一个站点、一个 Zone 和一位 BNS 所有者。候选版本 `0.1.2` 可以查看七个管理页面、导出已脱敏的诊断报告和撤销自己的读取授权。网站、Gateway、索引、节点和维护命令仍在原主机运行。无需安装个人 Explorer、USDB Node 或 Wallet。
+`usdbexplorerserver` 是面向站点运营者的独立私有 App。一个包固定一个站点、一个 Zone 和一位 BNS 所有者。候选版本 `0.1.3` 可以查看七个管理页面、导出已脱敏的诊断报告和撤销自己的读取授权。网站、Gateway、索引、节点和维护命令仍在原主机运行。无需安装个人 Explorer、USDB Node 或 Wallet。
 
 ## 准备
 
@@ -45,8 +45,8 @@ python3 -B deploy/buckyos-server/stage.py --profile "$PROFILE" dist/server-revie
   cd dist/server-review || exit 1
   buckyos pikg build ./dapp_meta &&
   buckyos pikg pack ./dapp_dist &&
-  buckyos pikg info ./dapp_dist/usdbexplorerserver-0.1.2.pikg &&
-  node "$TOOL" check ./dapp_dist/usdbexplorerserver-0.1.2.pikg --config delivery.json
+  buckyos pikg info ./dapp_dist/usdbexplorerserver-0.1.3.pikg &&
+  node "$TOOL" check ./dapp_dist/usdbexplorerserver-0.1.3.pikg --config delivery.json
 )
 ```
 

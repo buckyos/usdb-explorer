@@ -17,6 +17,20 @@ App → 私有 Worker ──────┴→ 所选 Explorer Gateway
 
 Gateway 直接调用所需的私有服务。Indexer 保留现有的 BH 依赖，禁止通过 Indexer 转发 Esplora 请求。节点同步、出块、共识、Indexer 数据库及其就绪条件均无需变更。每个选配来源单独限并发、限时和校验身份。概览只公布配置能力，探测不触发地址查询。故障只影响相应面板。禁止把地址自动发到公共服务或其他已保存来源。
 
+## M6.3 访客网站的只读范围
+
+[访客网站](../products/server-visitor-live.md) 0.1.1 通过固定来源读取按地址持证、稳定余额和余额历史。只公开本站已启用且访客允许的能力。余额历史依赖余额快照，即使上游只声明历史也不会单独开放。上游的完整 Bitcoin 浏览、网络统计和 Esplora 地址活动不向该访客应用开放。
+
+在 Bitcoin 页选择一条已核对的锚点，打开出块矿工证并点击「查看地址」。页面按同一快照查询持证关系，按 BH 稳定高度另查余额。若回填进度落后，可在[双链关联页](anchor-index.md)单独核对最近已索引区块。地址详情分享保留已固定的持证快照，去掉分页游标，打开后重新读取稳定余额。
+
+如需验证部署，在仓库根目录执行以下匿名检查，替换为已授权的访客站 Zone 域名。命令会在同一网站查询候选首页第一张证的公开持有人地址，不打印地址、证号或余额。
+
+```bash
+python3 -B tests/check_visitor.py --zone alice.example.org --bitcoin
+```
+
+检查只读一页持证记录，若目标矿工证不在首页，会返回 `OWNER_SAMPLE_NOT_ON_FIRST_PAGE`。检查读取两个余额窗口并对照同一稳定提交，返回覆盖下界、稳定高度和实际桶数。若已有核对过的最近 BTC 哈希，再反查一页引用。`reverse=pending` 表示本次缺少可反查的绑定。覆盖进度和反查仍需单独验收。省略 `--bitcoin` 可检查旧站，不读取地址。
+
 ## 接口及阶段验收
 
 所有读取都走 `GET /api/usdb/v1/`。旧站没有 `overview.bitcoin_address_capabilities` 时客户端仍能显示地址和能力说明。版本 1 独立声明 `miner_passes`、`balance`、`balance_history`、`transactions`、`utxos`、`mempool`。后三项由所选 Gateway 的 Esplora 配置分别声明。用户看到的“未提供”“正在同步”“历史已裁剪”“查询失败”和成功返回的零值必须能区分。

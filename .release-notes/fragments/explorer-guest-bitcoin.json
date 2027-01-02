@@ -1,0 +1,22 @@
+{
+  "schema_version": "usdb-change-fragment:v1",
+  "change_id": "explorer-guest-bitcoin",
+  "type": "added",
+  "scopes": ["explorer", "deployment", "documentation", "testing"],
+  "summary": "Bitcoin 关联页可按需核对单块锚点，访客网站可读取 BTC 主网地址的稳定余额和区块净变化",
+  "details": [
+    "区分 USDB 链头、BH 稳定高度、持证快照与双链索引覆盖范围。回填中仍可单独核对最近已索引区块，自动刷新不会重放经济报告。",
+    "可从已核对的区块引用打开对应快照的矿工证，再查看持有人地址。余额历史提供 144 块和 1008 块两个窗口，标出实际覆盖范围，历史快照不匹配时撤下相应结果。",
+    "访客网站仅在来源声明支持时开放稳定余额和余额历史。未开放完整 Bitcoin 区块和交易浏览、地址交易列表、UTXO、待确认活动或 RPC。"
+  ],
+  "operator_actions": [
+    "要向匿名访客提供余额和历史查询，请先核实来源站点的公开范围，再单独升级 BuckyOS 访客网站至 0.1.1。可使用 tests/check_visitor.py 的 --bitcoin 选项核对一份公开持证样本。"
+  ],
+  "compatibility": {
+    "network_reset": false,
+    "data_rebuild": false,
+    "config_change": false,
+    "restart_required": true
+  },
+  "references": []
+}
